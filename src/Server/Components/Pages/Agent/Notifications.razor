@@ -1,0 +1,224 @@
+@page "/agent/notifications"
+@inject HttpClient Http
+@inject NavigationManager Nav
+@using Helpdesk.Shared.Contracts
+@using Microsoft.AspNetCore.SignalR.Client
+@attribute [Authorize(Policy = AuthorizationPolicies.AgentOrAdmin)]
+
+<PageTitle>Notifications</PageTitle>
+
+<section class="max-w-4xl space-y-8">
+    <nav class="mb-2 text-sm text-slate-600" aria-label="Breadcrumb">
+        <ol class="flex flex-wrap items-center gap-2">
+            <li>
+                <a class="text-indigo-600 hover:underline" href="/agent/queue">Agent Queue</a>
+            </li>
+            <li aria-hidden="true" class="text-slate-400">›</li>
+            <li class="text-slate-500 truncate max-w-full">Notices</li>
+        </ol>
+    </nav>
+    <div class="mb-4">
+        <a class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" href="/agent/queue">← Back to queue</a>
+    </div>
+    <header class="flex flex-col gap-2">
+        <h1 class="text-3xl font-bold text-slate-900">Notifications</h1>
+        <p class="text-sm text-slate-600">Stream notices for a user and mark items as read.</p>
+    </header>
+
+    @if (_liveNotices.Count > 0)
+    {
+        <div class="fixed right-4 top-4 z-50 space-y-2">
+            @foreach (var note in _liveNotices)
+            {
+                <div class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 shadow">@note</div>
+            }
+        </div>
+    }
+
+    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="border-b border-slate-200 px-6 py-5">
+            <h2 class="text-lg font-semibold text-slate-900">Load notices</h2>
+            <p class="mt-1 text-sm text-slate-600">Provide a User Id (GUID) and optionally filter to unread items.</p>
+        </div>
+        <div class="px-6 py-6">
+            <div class="grid gap-4 md:grid-cols-12">
+                <div class="md:col-span-5">
+                    <label class="text-sm font-medium text-slate-700">User</label>
+                    <div class="relative mt-1">
+                        <input @bind="UserSearchText" @bind:event="oninput" @bind:after="OnUserSearchChangedAfter"
+                               class="w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                               placeholder="Search user by email or name" />
+                        @if (ShowUserDropdown && _userResults.Count > 0)
+                        {
+                            <div class="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-md border border-slate-200 bg-white shadow">
+                                @foreach (var u in _userResults)
+                                {
+                                    <button type="button" class="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-slate-50"
+                                            @onclick="() => SelectUser(u)">
+                                        <span class="text-sm text-slate-800">@(!string.IsNullOrWhiteSpace(u.UserName) ? u.UserName : u.Email)</span>
+                                        <span class="text-xs text-slate-500">@u.Id</span>
+                                    </button>
+                                }
+                            </div>
+                        }
+                    </div>
+                    @if (SelectedUserId is Guid uid)
+                    {
+                        <div class="mt-2 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700">
+                            <span class="font-medium">@SelectedUserLabel</span>
+                            <button class="text-slate-500 hover:text-slate-700" @onclick="ClearSelectedUser" title="Clear">✕</button>
+                        </div>
+                    }
+                </div>
+                <label class="md:col-span-4 flex items-end gap-2 text-sm text-slate-700">
+                    <input @bind-value="UnreadOnly" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" id="unreadSwitch" />
+                    Unread only
+                </label>
+                <div class="md:col-span-3 flex items-end justify-end">
+                    <button class="inline-flex w-full items-center justify-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" type="button" @onclick="Load">Load</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @if (_loading)
+    {
+        <p class="text-sm text-slate-500">Loading…</p>
+    }
+    else if (_items is null)
+    {
+        <p class="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-8 text-center text-sm text-slate-600">Select a user above and choose Load to view items.</p>
+    }
+    else if (_items.Count == 0)
+    {
+        <p class="text-sm text-slate-600">No notifications.</p>
+    }
+    else
+    {
+        <div class="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            @foreach (var n in _items)
+            {
+                <div class="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <div class="text-xs font-medium uppercase tracking-wide text-slate-500">@n.CreatedAt.ToLocalTime() • @n.Kind</div>
+                        <div class="mt-1 text-sm text-slate-800">@n.Payload</div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        @if (n.Unread)
+                        {
+                            <button class="inline-flex items-center rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50" @onclick="() => MarkRead(n.Id)">Mark read</button>
+                        }
+                        else
+                        {
+                            <span class="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">Read</span>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private record NotificationVm(Guid Id, Guid RecipientUserId, string Kind, string? Payload, bool Unread, DateTime CreatedAt);
+
+    private bool _loading;
+    private List<NotificationVm>? _items;
+    private HubConnection? _conn;
+    private List<string> _liveNotices = new();
+    public bool UnreadOnly { get; set; }
+    // User selection (searchable)
+    private string? UserSearchText { get; set; }
+    private List<UserSummary> _userResults = new();
+    private bool ShowUserDropdown { get; set; }
+    private Guid? SelectedUserId { get; set; }
+    private string? SelectedUserLabel { get; set; }
+
+    private async Task Load()
+    {
+        _loading = true;
+        _items = null;
+        try
+        {
+            if (SelectedUserId is not Guid userId) { _items = new(); return; }
+            var url = $"/api/notifications?userId={userId}&unreadOnly={UnreadOnly.ToString().ToLowerInvariant()}";
+            _items = await Http.GetFromJsonAsync<List<NotificationVm>>(url);
+
+            // Setup SignalR connection and register
+            if (_conn is null)
+            {
+                var hubUrl = $"{Http.BaseAddress}hubs/notifications";
+                _conn = new HubConnectionBuilder().WithUrl(hubUrl).WithAutomaticReconnect().Build();
+                _conn.On<string, string>("Notify", (kind, message) =>
+                {
+                    _liveNotices.Add(message);
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(5000);
+                        _liveNotices.Remove(message);
+                        await InvokeAsync(StateHasChanged);
+                    });
+                    InvokeAsync(StateHasChanged);
+                });
+                await _conn.StartAsync();
+            }
+            if (_conn.State == HubConnectionState.Connected)
+            {
+                // Use userId; require tenant for group scoping – prompt user next
+                var accId = Guid.Empty;
+                await _conn.InvokeAsync("Register", userId, accId);
+            }
+        }
+        finally { _loading = false; }
+    }
+
+    private async Task MarkRead(Guid id)
+    {
+        if (SelectedUserId is not Guid userId) return;
+        var resp = await Http.PostAsync($"/api/notifications/{id}/read?userId={userId}", content: null);
+        if (resp.IsSuccessStatusCode)
+        {
+            await Load();
+            StateHasChanged();
+        }
+    }
+
+    private Task OnUserSearchChangedAfter()
+    {
+        ShowUserDropdown = false;
+        _userResults.Clear();
+        var term = UserSearchText?.Trim();
+        if (string.IsNullOrWhiteSpace(term) || term.Length < 2) { StateHasChanged(); return Task.CompletedTask; }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var list = await Http.GetFromJsonAsync<List<UserSummary>>($"/api/users?q={Uri.EscapeDataString(term!)}");
+                _userResults = (list ?? new())
+                    .OrderBy(u => u.Email ?? u.UserName)
+                    .Take(20)
+                    .ToList();
+                ShowUserDropdown = _userResults.Count > 0;
+            }
+            catch { /* ignore */ }
+            await InvokeAsync(StateHasChanged);
+        });
+        return Task.CompletedTask;
+    }
+
+    private Task SelectUser(UserSummary u)
+    {
+        SelectedUserId = u.Id;
+        SelectedUserLabel = string.IsNullOrWhiteSpace(u.UserName) ? u.Email : u.UserName;
+        ShowUserDropdown = false;
+        return Task.CompletedTask;
+    }
+
+    private Task ClearSelectedUser()
+    {
+        SelectedUserId = null;
+        SelectedUserLabel = null;
+        UserSearchText = null;
+        return Task.CompletedTask;
+    }
+}

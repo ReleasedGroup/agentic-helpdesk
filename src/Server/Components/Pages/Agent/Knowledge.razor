@@ -1,0 +1,300 @@
+@page "/agent/kb"
+@rendermode InteractiveServer
+@using Helpdesk.Shared.Contracts
+@attribute [Authorize(Policy = AuthorizationPolicies.AgentOrAdmin)]
+@inject HttpClient Http
+@inject NavigationManager Nav
+
+<PageTitle>Knowledge Base</PageTitle>
+
+<section class="space-y-8">
+    <nav class="mb-2 text-sm text-slate-600" aria-label="Breadcrumb">
+        <ol class="flex flex-wrap items-center gap-2">
+            <li>
+                <a class="text-indigo-600 hover:underline" href="@QueueHref()">Agent Queue</a>
+            </li>
+            <li aria-hidden="true" class="text-slate-400">›</li>
+            <li class="text-slate-500 truncate max-w-full">Knowledge Base</li>
+        </ol>
+    </nav>
+    <div class="mb-4">
+        <a class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" href="@QueueHref()">← Back to queue</a>
+    </div>
+    <header class="flex flex-col gap-2">
+        <h1 class="text-3xl font-bold text-slate-900">Knowledge Base</h1>
+        <p class="text-sm text-slate-600">Search and manage articles scoped to specific customer accounts.</p>
+    </header>
+
+    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-5">
+            <div>
+                <h2 class="text-lg font-semibold text-slate-900">Filters</h2>
+                <p class="mt-1 text-sm text-slate-600">Provide optional filters then load results. Articles are scoped by tenant.</p>
+            </div>
+            <a class="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-emerald-500" href="@NewArticleHref()">New Article</a>
+        </div>
+        <div class="px-6 py-6">
+            <div class="grid gap-4 lg:grid-cols-12">
+                <div class="lg:col-span-4">
+                    <label class="block text-sm font-medium text-slate-700">Customer</label>
+                    <input @bind="CustomerSearchText" @bind:event="oninput" @bind:after="OnCustomerSearchChangedAfter"
+                           class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                           placeholder="Search customer by name or domain (optional)" />
+                    @if (ShowCustomerDropdown && _customerResults.Count > 0)
+                    {
+                        <div class="mt-1 max-h-60 w-full overflow-auto rounded-md border border-slate-200 bg-white shadow">
+                            @foreach (var c in _customerResults)
+                            {
+                                <button type="button" class="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-slate-50"
+                                        @onclick="() => SelectCustomer(c)">
+                                    <span class="text-sm text-slate-800">@c.Name</span>
+                                    <span class="text-xs text-slate-500">@c.Id</span>
+                                </button>
+                            }
+                        </div>
+                    }
+                    @if (SelectedCustomerId is Guid sc)
+                    {
+                        <div class="mt-2 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-sm text-slate-700">
+                            <span class="font-medium">@SelectedCustomerName</span>
+                            <button class="text-slate-500 hover:text-slate-700" @onclick="ClearSelectedCustomer" title="Clear">✕</button>
+                        </div>
+                    }
+                </div>
+                <label class="lg:col-span-3 text-sm font-medium text-slate-700">
+                    Search
+                    <input @bind="SearchText" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="Title or content" />
+                </label>
+                <label class="lg:col-span-3 text-sm font-medium text-slate-700">
+                    Category
+                    <input @bind="CategoryText" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="e.g., Networking" />
+                </label>
+                <label class="lg:col-span-3 text-sm font-medium text-slate-700">
+                    Tags
+                    <input @bind="TagsText" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="comma,separated" />
+                </label>
+                <label class="lg:col-span-3 flex items-end gap-2 text-sm text-slate-700">
+                    <input id="pubOnly" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" @bind="PublishedOnly" />
+                    Published only
+                </label>
+                <div class="lg:col-span-3 flex items-end gap-3">
+                    <button class="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500" type="button" @onclick="Load">Load</button>
+                    <button class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" type="button" @onclick="ClearFilters">Reset</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @if (_loading)
+    {
+        <p class="text-sm text-slate-500">Loading…</p>
+    }
+    else if (_articles is null)
+    {
+        <p class="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-8 text-center text-sm text-slate-600">Enter optional filters and load to view articles.</p>
+    }
+    else if (_articles.Count == 0)
+    {
+        <p class="text-sm text-slate-600">No articles found.</p>
+    }
+    else
+    {
+        <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table class="min-w-full divide-y divide-slate-200 text-sm">
+                <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    <tr>
+                        <th class="px-4 py-3">Title</th>
+                        <th class="px-4 py-3">Category</th>
+                        <th class="px-4 py-3">Published</th>
+                        <th class="px-4 py-3">Updated</th>
+                        <th class="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 bg-white">
+                @foreach (var a in _articles)
+                {
+                    <tr class="hover:bg-slate-50">
+                        <td class="px-4 py-3 font-medium text-slate-800">@a.Title</td>
+                        <td class="px-4 py-3 text-slate-600">@(string.IsNullOrWhiteSpace(a.Category) ? "-" : a.Category)</td>
+                        <td class="px-4 py-3 text-slate-600">@(a.Published ? "Yes" : "No")</td>
+                        <td class="px-4 py-3 text-slate-600">@a.UpdatedAt.ToLocalTime()</td>
+                        <td class="px-4 py-3 text-right">
+                            <div class="flex justify-end gap-2">
+                                <a class="inline-flex items-center rounded-md border border-indigo-200 px-3 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-indigo-50" href="@($"/agent/kb/edit/{a.Id}?customerAccountId={a.CustomerAccountId}")">Edit</a>
+                                <button class="inline-flex items-center rounded-md border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50" @onclick="() => Delete(a)">Delete</button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery] public Guid? CustomerAccountId { get; set; }
+    public string? CustomerAccountIdText { get; set; }
+    private List<KnowledgeArticleDto>? _articles;
+    private bool _loading;
+    public string? SearchText { get; set; }
+    public string? CategoryText { get; set; }
+    public string? TagsText { get; set; }
+    public bool PublishedOnly { get; set; }
+
+    // Customer search combobox state
+    private string? CustomerSearchText { get; set; }
+    private List<CustomerSummary> _customerResults = new();
+    private bool ShowCustomerDropdown { get; set; }
+    private Guid? SelectedCustomerId { get; set; }
+    private string? SelectedCustomerName { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (CustomerAccountId is Guid id)
+        {
+            CustomerAccountIdText = id.ToString();
+            SelectedCustomerId = id;
+            await Load();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && _articles is null)
+        {
+            await Load();
+        }
+    }
+
+    
+
+    private async Task Load()
+    {
+        _loading = true;
+        try
+        {
+            var url = "/api/kb/articles";
+            var acc = SelectedCustomerId ?? (Guid.TryParse(CustomerAccountIdText, out var parsed) ? parsed : null);
+            if (acc is Guid a)
+            {
+                url += $"?customerAccountId={a}";
+            }
+            var hasQuery = url.Contains('?');
+            if (!string.IsNullOrWhiteSpace(SearchText))
+            {
+                url += (hasQuery ? "&" : "?") + $"q={Uri.EscapeDataString(SearchText)}";
+                hasQuery = true;
+            }
+            if (!string.IsNullOrWhiteSpace(TagsText))
+            {
+                url += (hasQuery ? "&" : "?") + $"tags={Uri.EscapeDataString(TagsText)}";
+                hasQuery = true;
+            }
+            if (!string.IsNullOrWhiteSpace(CategoryText))
+            {
+                url += (hasQuery ? "&" : "?") + $"category={Uri.EscapeDataString(CategoryText)}";
+                hasQuery = true;
+            }
+            if (PublishedOnly)
+            {
+                url += (hasQuery ? "&" : "?") + "publishedOnly=true";
+            }
+            _articles = await Http.GetFromJsonAsync<List<KnowledgeArticleDto>>(url);
+            // When no filters are applied, reduce to the most recent item to keep results concise
+            var noFilters = string.IsNullOrWhiteSpace(SearchText) && string.IsNullOrWhiteSpace(TagsText) && string.IsNullOrWhiteSpace(CategoryText) && SelectedCustomerId is null && string.IsNullOrWhiteSpace(CustomerAccountIdText);
+            if (noFilters && _articles is not null && _articles.Count > 0)
+            {
+                _articles = _articles.Take(1).ToList();
+            }
+        }
+        finally { _loading = false; }
+    }
+
+    private void ClearFilters()
+    {
+        CustomerAccountIdText = SearchText = CategoryText = TagsText = null;
+        SelectedCustomerId = null;
+        SelectedCustomerName = null;
+        CustomerSearchText = null;
+        PublishedOnly = false;
+        _articles = null;
+    }
+
+    private string NewArticleHref()
+    {
+        var acc = SelectedCustomerId ?? (Guid.TryParse(CustomerAccountIdText, out var parsed) ? parsed : null);
+        if (acc is Guid a)
+            return $"/agent/kb/new?customerAccountId={a}";
+        return "/agent/kb/new";
+    }
+
+    private async Task Delete(KnowledgeArticleDto article)
+    {
+        if (!await JSInvokeConfirm($"Delete '{article.Title}'? This cannot be undone.")) return;
+        var url = $"/api/kb/articles/{article.Id}";
+        if (article.CustomerAccountId is Guid acc)
+            url += $"?customerAccountId={acc}";
+        var resp = await Http.DeleteAsync(url);
+        if (resp.IsSuccessStatusCode)
+        {
+            await Load();
+        }
+    }
+
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+    private async Task<bool> JSInvokeConfirm(string message)
+    {
+        return await JS.InvokeAsync<bool>("confirm", message);
+    }
+
+    private string QueueHref()
+    {
+        var href = "/agent/queue";
+        var acc = SelectedCustomerId ?? (Guid.TryParse(CustomerAccountIdText, out var parsed) ? parsed : null);
+        if (acc is Guid a)
+            href += $"?customerAccountId={a}";
+        return href;
+    }
+
+    private Task OnCustomerSearchChangedAfter()
+    {
+        ShowCustomerDropdown = false;
+        _customerResults.Clear();
+        var term = CustomerSearchText?.Trim();
+        if (string.IsNullOrWhiteSpace(term) || term.Length < 2) { StateHasChanged(); return Task.CompletedTask; }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var list = await Http.GetFromJsonAsync<List<CustomerSummary>>($"/api/customers?q={Uri.EscapeDataString(term!)}");
+                if (list is not null)
+                {
+                    _customerResults = list;
+                    ShowCustomerDropdown = true;
+                }
+            }
+            catch { /* ignore */ }
+            await InvokeAsync(StateHasChanged);
+        });
+        return Task.CompletedTask;
+    }
+
+    private async Task SelectCustomer(CustomerSummary c)
+    {
+        SelectedCustomerId = c.Id;
+        SelectedCustomerName = c.Name;
+        CustomerAccountIdText = c.Id.ToString();
+        ShowCustomerDropdown = false;
+        await Load();
+    }
+
+    private Task ClearSelectedCustomer()
+    {
+        SelectedCustomerId = null;
+        SelectedCustomerName = null;
+        CustomerAccountIdText = null;
+        _articles = null;
+        return Task.CompletedTask;
+    }
+}

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Helpdesk Server"
+           Manufacturer="ReleasedGroup"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="{A1F9A2F5-53E7-4D88-9F5E-3C9E69F0F107}">
+    <SummaryInfo Description="AI Helpdesk Server" Comments="Multi-tenant IT Helpdesk"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Helpdesk Server is already installed."/>
+    <MediaTemplate/>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="AI Helpdesk Server"/>
+    </StandardDirectory>
+
+    <Feature Id="ProductFeature" Title="Helpdesk Server" Level="1">
+      <ComponentGroupRef Id="AppFiles"/>
+    </Feature>
+  </Package>
+</Wix>
+

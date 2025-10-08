@@ -1,0 +1,35 @@
+# Normalize text files to LF in Git and on checkout
+* text=auto eol=lf
+
+# Common text types
+*.cs       text eol=lf
+*.csproj   text eol=lf
+*.sln      text eol=lf
+*.props    text eol=lf
+*.targets  text eol=lf
+*.json     text eol=lf
+*.yml      text eol=lf
+*.yaml     text eol=lf
+*.md       text eol=lf
+*.tsv      text eol=lf
+*.csv      text eol=lf
+*.sh       text eol=lf
+*.ps1      text eol=lf
+
+# Binary files
+*.png      binary
+*.jpg      binary
+*.jpeg     binary
+*.gif      binary
+*.ico      binary
+*.pdf      binary
+*.zip      binary
+*.7z       binary
+*.tar      binary
+*.gz       binary
+*.dll      binary
+*.exe      binary
+*.pdb      binary
+*.db       binary
+*.sqlite   binary
+

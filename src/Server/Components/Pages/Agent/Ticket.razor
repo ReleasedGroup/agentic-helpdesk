@@ -1,0 +1,681 @@
+@page "/agent/tickets/{Id:guid}"
+@rendermode InteractiveServer
+@using Helpdesk.Shared.Contracts
+@using Helpdesk.Server.Components.Shared
+@using Markdig
+@inject HttpClient Http
+@inject NavigationManager Nav
+@attribute [Authorize(Policy = AuthorizationPolicies.AgentOrAdmin)]
+
+<PageTitle>Ticket Detail</PageTitle>
+
+<section class="space-y-8">
+    <nav class="mb-2 text-sm text-slate-600" aria-label="Breadcrumb">
+        <ol class="flex flex-wrap items-center gap-2">
+            <li>
+                <a class="text-indigo-600 hover:underline" href="@QueueHref()">Agent Queue</a>
+            </li>
+            <li aria-hidden="true" class="text-slate-400">›</li>
+            <li class="text-slate-500 truncate max-w-full">@(_detail is null ? "Ticket" : $"#{_detail.Number} – {_detail.Title}")</li>
+        </ol>
+    </nav>
+    <div class="mb-4">
+        <a class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" href="@QueueHref()">← Back to queue</a>
+    </div>
+    <header class="flex flex-col gap-2">
+        <h1 class="text-3xl font-bold text-slate-900">Ticket Detail</h1>
+        <p class="text-sm text-slate-600">Review ticket history, collaborate with customers, and link knowledge or environment data.</p>
+    </header>
+
+    @if (!string.IsNullOrEmpty(_errorMessage))
+    {
+        <div class="rounded-xl border border-rose-200 bg-rose-50 px-6 py-4 text-sm text-rose-700">@_errorMessage</div>
+    }
+    @if (!string.IsNullOrEmpty(_successMessage))
+    {
+        <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-4 text-sm text-emerald-800">@_successMessage</div>
+    }
+
+    @if (_loading)
+    {
+        <p class="text-sm text-slate-500">Loading…</p>
+    }
+    else if (_detail is null)
+    {
+        <p class="rounded-xl border border-rose-200 bg-rose-50 px-6 py-4 text-sm text-rose-700">Ticket not found.</p>
+    }
+    else
+    {
+        <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div class="flex flex-col gap-4 border-b border-slate-200 px-6 py-5 md:flex-row md:items-start md:justify-between">
+                <div>
+                    <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Ticket</div>
+                    <h2 class="text-2xl font-bold text-slate-900">#@_detail.Number – @_detail.Title</h2>
+                </div>
+                <div class="flex w-full flex-col gap-3 md:w-auto md:flex-row md:items-end">
+                    <div class="flex flex-col gap-2">
+                        <label class="text-xs font-medium uppercase tracking-wide text-slate-500" for="statusSelect">Status</label>
+                        <div class="flex gap-2">
+                            <select id="statusSelect" @bind="EditStatus" @bind:after="OnStatusChangedAfter" class="w-40 rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                                <option>New</option>
+                                <option>Open</option>
+                                <option>Pending</option>
+                                <option>Resolved</option>
+                                <option>Closed</option>
+                            </select>
+                            <button class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" @onclick="UpdateStatusAsync" disabled="@(_updatingStatus || !_statusDirty)">@(_updatingStatus ? "Saving…" : "Save")</button>
+                        </div>
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <label class="text-xs font-medium uppercase tracking-wide text-slate-500" for="prioritySelect">Priority</label>
+                        <div class="flex gap-2">
+                            <select id="prioritySelect" @bind="EditPriority" @bind:after="OnPriorityChangedAfter" class="w-40 rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                                <option>Low</option>
+                                <option>Medium</option>
+                                <option>High</option>
+                                <option>Urgent</option>
+                            </select>
+                            <button class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" @onclick="UpdatePriorityAsync" disabled="@_updatingPriority">@(_updatingPriority ? "Saving…" : "Save")</button>
+                        </div>
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <label class="text-xs font-medium uppercase tracking-wide text-slate-500">Assign</label>
+                        <div class="relative w-72">
+                            <input @bind="AssigneeSearchText" @bind:event="oninput" @bind:after="OnAssigneeSearchChangedAfter"
+                                   class="w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                                   placeholder="Search user by email or name" />
+                            @if (ShowAssigneeDropdown && _assigneeResults.Count > 0)
+                            {
+                                <div class="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-md border border-slate-200 bg-white shadow">
+                                    @foreach (var u in _assigneeResults)
+                                    {
+                                        <button type="button" class="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-slate-50"
+                                                @onclick="() => SelectAssignee(u)">
+                                            <span class="text-sm text-slate-800">@(!string.IsNullOrWhiteSpace(u.UserName) ? u.UserName : u.Email)</span>
+                                            <span class="text-xs text-slate-500">@u.Id</span>
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button class="inline-flex items-center rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                    @onclick="AssignAsync" disabled="@(_updatingAssign || SelectedAssigneeId is null)">@(_updatingAssign ? "Assigning…" : "Assign")</button>
+                            @if (SelectedAssigneeId is Guid sid)
+                            {
+                                <span class="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700">
+                                    <span class="font-medium">@SelectedAssigneeLabel</span>
+                                    <button class="text-slate-500 hover:text-slate-700" @onclick="ClearSelectedAssignee" title="Clear">✕</button>
+                                </span>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="px-6 py-6">
+                <dl class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div class="rounded-lg bg-slate-50 px-4 py-3">
+                        <dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Status</dt>
+                        <dd class="mt-1 text-sm text-slate-800">@_detail.Status</dd>
+                    </div>
+                    <div class="rounded-lg bg-slate-50 px-4 py-3">
+                        <dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Priority</dt>
+                        <dd class="mt-1 text-sm text-slate-800">@_detail.Priority</dd>
+                    </div>
+                    <div class="rounded-lg bg-slate-50 px-4 py-3">
+                        <dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Assigned To</dt>
+                        <dd class="mt-1 text-sm text-slate-800">@(AssignedToDisplay ?? _detail.AssignedToUserId?.ToString() ?? "Unassigned")</dd>
+                    </div>
+                    <div class="rounded-lg bg-slate-50 px-4 py-3">
+                        <dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Created</dt>
+                        <dd class="mt-1 text-sm text-slate-800">@_detail.CreatedAt.ToLocalTime()</dd>
+                    </div>
+                    <div class="rounded-lg bg-slate-50 px-4 py-3">
+                        <dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Updated</dt>
+                        <dd class="mt-1 text-sm text-slate-800">@_detail.UpdatedAt.ToLocalTime()</dd>
+                    </div>
+                </dl>
+                @if (!string.IsNullOrWhiteSpace(_detail.Description))
+                {
+                    <div class="mt-6 rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 md-content">
+                        @((MarkupString)Markdown.ToHtml(_detail.Description!, Pipeline))
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-xl font-semibold text-slate-900">Timeline</h2>
+            <label class="inline-flex items-center gap-2 text-sm text-slate-700">
+                <input class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" type="checkbox" role="switch" id="internalToggle" @bind="ShowInternal" />
+                Show internal notes
+            </label>
+        </div>
+        <div class="space-y-3">
+            @foreach (var m in FilteredMessages.OrderByDescending(m => m.CreatedAt))
+            {
+                <article class="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+                    <div class="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+                        <span>@m.CreatedAt.ToLocalTime()</span>
+                        <span>•</span>
+                        <span>@m.AuthorType</span>
+                        @if (string.Equals(m.AuthorType, "AI", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <span class="ml-1 inline-flex items-center rounded bg-indigo-600 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white" title="AI Agent">AI</span>
+                        }
+                        <span>•</span>
+                        <span>@m.Visibility</span>
+                        @if (string.Equals(m.Visibility, "Private", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <span class="ml-1 inline-flex items-center rounded bg-amber-500/90 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white" title="Internal note">Internal</span>
+                        }
+                    </div>
+                    <div class="mt-2 md-content">
+                        @((MarkupString)Markdown.ToHtml(m.Body ?? string.Empty, Pipeline))
+                    </div>
+                </article>
+            }
+        </div>
+
+        <EditForm Model="this" OnValidSubmit="AddMessageAsync" class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div class="px-6 py-6 space-y-3">
+                <label class="block text-sm font-medium text-slate-700">
+                    Message
+                    <MarkdownEditor @bind-Value="NewMessage" Placeholder="Write a message" />
+                </label>
+                <div class="flex flex-wrap items-center gap-3">
+                    <select @bind="NewVisibility" class="rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" style="max-width: 200px;">
+                        <option>Public</option>
+                        <option>Private</option>
+                    </select>
+                    <button type="submit" class="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500" disabled="@string.IsNullOrWhiteSpace(NewMessage)">Post Message</button>
+                </div>
+            </div>
+        </EditForm>
+
+        <div class="grid gap-6 lg:grid-cols-2">
+            <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h3 class="text-lg font-semibold text-slate-900">Knowledge Base</h3>
+                <p class="mt-1 text-sm text-slate-600">Jump to the knowledge base scoped to this customer.</p>
+                <a class="mt-4 inline-flex items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-100" href="@($"/agent/kb?customerAccountId={_detail.CustomerAccountId}")">Open KB for this account</a>
+            </div>
+            <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h3 class="text-lg font-semibold text-slate-900">Environment</h3>
+                @if (_linkedEnvItems is null)
+                {
+                    <button class="mt-3 inline-flex items-center rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" @onclick="LoadEnvLinks">Load Linked Items</button>
+                }
+                else if (_linkedEnvItems.Count == 0)
+                {
+                    <p class="mt-3 text-sm text-slate-600">No linked environment items.</p>
+                }
+                else
+                {
+                    <ul class="mt-3 space-y-1 text-sm text-slate-700">
+                        @foreach (var e in _linkedEnvItems)
+                        {
+                            <li>
+                                <a class="text-indigo-600 hover:underline" href="@($"/agent/env?customerAccountId={_detail.CustomerAccountId}")" title="View all env items">@e.Name</a>
+                                <span class="text-slate-500">(@e.Kind)</span>
+                            </li>
+                        }
+                    </ul>
+                }
+
+                <div class="mt-4 space-y-3">
+                    <button class="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-600 hover:bg-indigo-100" @onclick="ToggleLinkPanel">@(_showLinkPanel ? "Hide" : "Link item")</button>
+                    @if (_showLinkPanel)
+                    {
+                        <div class="flex flex-wrap items-center gap-3">
+                            <select class="w-full max-w-sm rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_selectedEnvItemIdText">
+                                <option value="">Select environment item…</option>
+                                @foreach (var e in _envItemsForAccount ?? Enumerable.Empty<EnvironmentItemDto>())
+                                {
+                                    <option value="@e.Id.ToString()">@e.Name (@e.Kind)</option>
+                                }
+                            </select>
+                            <button class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" disabled="@string.IsNullOrWhiteSpace(_selectedEnvItemIdText)" @onclick="LinkSelectedEnvItem">Link</button>
+                        </div>
+                    }
+                    <a class="inline-flex items-center rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" href="@($"/agent/env?customerAccountId={_detail.CustomerAccountId}")">Open Environment items</a>
+                </div>
+            </div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div class="border-b border-slate-200 px-6 py-5">
+                <h3 class="text-lg font-semibold text-slate-900">Attachments</h3>
+                <p class="mt-1 text-sm text-slate-600">Upload supporting screenshots or documents.</p>
+            </div>
+            <div class="px-6 py-6 space-y-4">
+                <div>
+                    <InputFile OnChange="OnFileSelected" />
+                </div>
+                @if (_selectedFileName is not null)
+                {
+                    <div class="flex flex-wrap items-center gap-3 text-sm text-slate-700">
+                        <div>
+                            <span class="font-semibold">Selected:</span> @_selectedFileName (@_selectedFileSize bytes)
+                            @if (!string.IsNullOrWhiteSpace(_selectedFileType))
+                            {
+                                <span class="text-slate-500"> – @_selectedFileType</span>
+                            }
+                        </div>
+                        <button class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" @onclick="UploadAsync" disabled="@_uploading">Upload</button>
+                    </div>
+                }
+
+                @if (_uploading)
+                {
+                    <div class="h-3 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div class="h-full rounded-full bg-indigo-500 transition-all" style="width: @_uploadPercent%"></div>
+                    </div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(_previewDataUrl))
+                {
+                    <div class="text-sm text-slate-600">
+                        <div class="text-xs font-medium uppercase tracking-wide text-slate-500">Preview</div>
+                        <img src="@_previewDataUrl" class="mt-2 max-h-48 max-w-xs rounded-lg border border-slate-200 object-contain" />
+                    </div>
+                }
+            </div>
+        </div>
+
+        @if (_attachments is null)
+        {
+            <button class="inline-flex items-center rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" @onclick="LoadAttachments">Load Attachments</button>
+        }
+        else if (_attachments.Count == 0)
+        {
+            <p class="text-sm text-slate-600">No attachments.</p>
+        }
+        else
+        {
+            <ul class="space-y-2 text-sm text-slate-700">
+                @foreach (var a in _attachments)
+                {
+                    <li class="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                        @if (!string.IsNullOrWhiteSpace(a.BlobUri))
+                        {
+                            <a class="text-indigo-600 hover:underline" href="@a.BlobUri" target="_blank" rel="noopener noreferrer">@a.FileName</a>
+                        }
+                        else
+                        {
+                            <span class="font-medium">@a.FileName</span>
+                        }
+                        <span class="text-slate-500">(@a.Size bytes)</span>
+                        @if (!string.IsNullOrWhiteSpace(a.ContentType) && a.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(a.BlobUri))
+                        {
+                            <div class="mt-2">
+                                <img src="@a.BlobUri" class="max-h-40 max-w-xs rounded-lg border border-slate-200 object-contain" />
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    }
+</section>
+
+@code {
+    private static readonly MarkdownPipeline Pipeline =
+        new MarkdownPipelineBuilder()
+            .UseAdvancedExtensions()
+            .DisableHtml()
+            .Build();
+    [Parameter] public Guid Id { get; set; }
+    [SupplyParameterFromQuery] public Guid CustomerAccountId { get; set; }
+
+    private TicketDetail? _detail;
+    private List<AttachmentDto>? _attachments;
+    private List<EnvironmentItemSummary>? _linkedEnvItems;
+    private List<EnvironmentItemDto>? _envItemsForAccount;
+    private bool _loading;
+    private bool _updatingStatus;
+    private bool _updatingPriority;
+    private bool _updatingAssign;
+    private bool _uploading;
+    private bool _showLinkPanel;
+    private string? _errorMessage;
+    private string? _successMessage;
+    private string? _selectedFileName;
+    private string? _selectedFileType;
+    private long _selectedFileSize;
+    private IBrowserFile? _selectedFile;
+    private string? _previewDataUrl;
+    private int _uploadPercent;
+    private string? _selectedEnvItemIdText;
+
+    public string? NewMessage { get; set; }
+    public string NewVisibility { get; set; } = "Public";
+    public bool ShowInternal { get; set; }
+    public string? EditStatus { get; set; }
+    public string? EditPriority { get; set; }
+    private bool _statusDirty;
+    private bool _priorityDirty;
+    private bool _assignDirty;
+    // Assignee selection (searchable)
+    private string? AssigneeSearchText { get; set; }
+    private List<UserSummary> _assigneeResults = new();
+    private bool ShowAssigneeDropdown { get; set; }
+    private Guid? SelectedAssigneeId { get; set; }
+    private string? SelectedAssigneeLabel { get; set; }
+    private string? AssignedToDisplay { get; set; }
+
+    IEnumerable<TicketMessageDto> FilteredMessages => _detail?.Messages?.Where(m => ShowInternal || string.Equals(m.Visibility, "Public", StringComparison.OrdinalIgnoreCase)) ?? Enumerable.Empty<TicketMessageDto>();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        _attachments = null;
+        _linkedEnvItems = null;
+        _envItemsForAccount = null;
+        _showLinkPanel = false;
+        try
+        {
+            var url = $"/api/tickets/{Id}?customerAccountId={CustomerAccountId}";
+            _detail = await Http.GetFromJsonAsync<TicketDetail>(url);
+            EditStatus = _detail?.Status;
+            EditPriority = _detail?.Priority;
+            _statusDirty = false;
+            _priorityDirty = false;
+            _assignDirty = false;
+            _successMessage = null;
+            await ResolveAssignedToDisplayAsync();
+        }
+        finally { _loading = false; }
+    }
+
+    private async Task ResolveAssignedToDisplayAsync()
+    {
+        AssignedToDisplay = null;
+        if (_detail?.AssignedToUserId is Guid uid)
+        {
+            try
+            {
+                var list = await Http.GetFromJsonAsync<List<UserSummary>>($"/api/users?q={Uri.EscapeDataString(uid.ToString())}");
+                var match = list?.FirstOrDefault(u => u.Id == uid);
+                AssignedToDisplay = match?.Email ?? match?.UserName ?? null;
+            }
+            catch { /* ignore */ }
+        }
+    }
+
+    private string QueueHref()
+    {
+        var href = "/agent/queue";
+        if (CustomerAccountId != Guid.Empty)
+            href += $"?customerAccountId={CustomerAccountId}";
+        return href;
+    }
+
+    private async Task LoadAttachments()
+    {
+        _attachments = await Http.GetFromJsonAsync<List<AttachmentDto>>($"/api/tickets/{Id}/attachments?customerAccountId={CustomerAccountId}");
+        StateHasChanged();
+    }
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        _selectedFile = e.File;
+        _selectedFileName = e.File?.Name;
+        _selectedFileType = e.File?.ContentType;
+        _selectedFileSize = e.File?.Size ?? 0;
+        _previewDataUrl = null;
+        _uploadPercent = 0;
+
+        if (_selectedFile is not null && !string.IsNullOrWhiteSpace(_selectedFile.ContentType) && _selectedFile.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using var ms = new MemoryStream();
+                await _selectedFile.OpenReadStream(2 * 1024 * 1024).CopyToAsync(ms);
+                var base64 = Convert.ToBase64String(ms.ToArray());
+                _previewDataUrl = $"data:{_selectedFile.ContentType};base64,{base64}";
+            }
+            catch
+            {
+                _previewDataUrl = null;
+            }
+        }
+    }
+
+    private async Task UploadAsync()
+    {
+        if (_selectedFile is null) return;
+        _uploading = true;
+        _uploadPercent = 0;
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(CustomerAccountId.ToString()), "customerAccountId");
+
+            await using var fileStream = _selectedFile.OpenReadStream(long.MaxValue);
+            var progress = new Progress<long>(bytes =>
+            {
+                if (_selectedFileSize > 0)
+                {
+                    var pct = (int)Math.Round((bytes * 100.0) / _selectedFileSize);
+                    _uploadPercent = Math.Clamp(pct, 0, 100);
+                    InvokeAsync(StateHasChanged);
+                }
+            });
+
+            using var content = new ProgressStreamContent(fileStream, _selectedFileSize, progress);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(_selectedFile.ContentType ?? "application/octet-stream");
+            form.Add(content, "file", _selectedFile.Name);
+
+            var resp = await Http.PostAsync($"/api/tickets/{Id}/attachments", form);
+            if (resp.IsSuccessStatusCode)
+            {
+                _selectedFile = null;
+                _selectedFileName = null;
+                _selectedFileType = null;
+                _selectedFileSize = 0;
+                _previewDataUrl = null;
+                _uploadPercent = 100;
+                await LoadAttachments();
+            }
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    private async Task AddMessageAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewMessage)) return;
+        var req = new AddMessageRequest(CustomerAccountId, NewMessage!, NewVisibility, "Agent");
+        var resp = await Http.PostAsJsonAsync($"/api/tickets/{Id}/messages", req);
+        if (resp.IsSuccessStatusCode)
+        {
+            var posted = await resp.Content.ReadFromJsonAsync<TicketMessageDto>();
+            if (posted is not null)
+            {
+                // Ensure private messages are visible if just posted as Private
+                if (string.Equals(NewVisibility, "Private", StringComparison.OrdinalIgnoreCase) && !ShowInternal)
+                    ShowInternal = true;
+
+                // Append to local timeline without full reload
+                var list = (_detail?.Messages ?? Enumerable.Empty<TicketMessageDto>()).ToList();
+                list.Add(posted);
+                if (_detail is not null)
+                {
+                    _detail = _detail with { Messages = list, UpdatedAt = DateTime.UtcNow };
+                }
+            }
+            NewMessage = string.Empty;
+            _errorMessage = null;
+            StateHasChanged();
+        }
+        else
+        {
+            _errorMessage = $"Failed to post message ({(int)resp.StatusCode}).";
+        }
+    }
+
+    private async Task UpdateStatusAsync()
+    {
+        if (_detail is null || string.IsNullOrWhiteSpace(EditStatus)) return;
+        _updatingStatus = true;
+        try
+        {
+            _successMessage = null;
+            var req = new TicketUpdateRequest(_detail.CustomerAccountId, Status: EditStatus);
+            var resp = await Http.PutAsJsonAsync($"/api/tickets/{_detail.Id}", req);
+            if (resp.IsSuccessStatusCode)
+            {
+                _errorMessage = null;
+                _successMessage = "Status updated.";
+                await OnParametersSetAsync();
+            }
+            else
+            {
+                _errorMessage = $"Failed to update status ({(int)resp.StatusCode}).";
+            }
+        }
+        finally { _updatingStatus = false; }
+    }
+
+    private Task OnStatusChangedAfter()
+    {
+        if (_detail is null) { _statusDirty = false; return Task.CompletedTask; }
+        _successMessage = null;
+        _statusDirty = !string.Equals(EditStatus, _detail.Status, StringComparison.OrdinalIgnoreCase);
+        return Task.CompletedTask;
+    }
+
+    private async Task UpdatePriorityAsync()
+    {
+        if (_detail is null || string.IsNullOrWhiteSpace(EditPriority)) return;
+        _updatingPriority = true;
+        try
+        {
+            _successMessage = null;
+            var req = new TicketUpdateRequest(_detail.CustomerAccountId, Priority: EditPriority);
+            var resp = await Http.PutAsJsonAsync($"/api/tickets/{_detail.Id}", req);
+            if (resp.IsSuccessStatusCode)
+            {
+                _errorMessage = null;
+                _successMessage = "Priority updated.";
+                await OnParametersSetAsync();
+            }
+            else
+            {
+                _errorMessage = $"Failed to update priority ({(int)resp.StatusCode}).";
+            }
+        }
+        finally { _updatingPriority = false; }
+    }
+
+    private async Task AssignAsync()
+    {
+        if (_detail is null || SelectedAssigneeId is null) return;
+        var assignee = SelectedAssigneeId.Value;
+        _updatingAssign = true;
+        try
+        {
+            _successMessage = null;
+            var req = new TicketUpdateRequest(_detail.CustomerAccountId, AssignedToUserId: assignee);
+            var resp = await Http.PutAsJsonAsync($"/api/tickets/{_detail.Id}", req);
+            if (resp.IsSuccessStatusCode)
+            {
+                _errorMessage = null;
+                _successMessage = "Assignee updated.";
+                await OnParametersSetAsync();
+                await ClearSelectedAssignee();
+            }
+            else
+            {
+                _errorMessage = $"Failed to assign ticket ({(int)resp.StatusCode}).";
+            }
+        }
+        finally { _updatingAssign = false; }
+    }
+
+    private Task OnAssigneeSearchChangedAfter()
+    {
+        ShowAssigneeDropdown = false;
+        _assigneeResults.Clear();
+        var term = AssigneeSearchText?.Trim();
+        if (string.IsNullOrWhiteSpace(term) || term.Length < 2) { StateHasChanged(); return Task.CompletedTask; }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // Use server-side search to avoid loading all users client-side
+                var list = await Http.GetFromJsonAsync<List<UserSummary>>($"/api/users?q={Uri.EscapeDataString(term!)}");
+                _assigneeResults = (list ?? new())
+                    .OrderBy(u => u.Email ?? u.UserName)
+                    .Take(20)
+                    .ToList();
+                ShowAssigneeDropdown = _assigneeResults.Count > 0;
+            }
+            catch { /* ignore */ }
+            await InvokeAsync(StateHasChanged);
+        });
+        return Task.CompletedTask;
+    }
+
+    private Task SelectAssignee(UserSummary u)
+    {
+        SelectedAssigneeId = u.Id;
+        SelectedAssigneeLabel = string.IsNullOrWhiteSpace(u.UserName) ? u.Email : u.UserName;
+        ShowAssigneeDropdown = false;
+        _assignDirty = _detail is not null && _detail.AssignedToUserId != u.Id;
+        return Task.CompletedTask;
+    }
+
+    private Task ClearSelectedAssignee()
+    {
+        SelectedAssigneeId = null;
+        SelectedAssigneeLabel = null;
+        AssigneeSearchText = null;
+        _assignDirty = false;
+        return Task.CompletedTask;
+    }
+
+    private Task OnPriorityChangedAfter()
+    {
+        if (_detail is null) { _priorityDirty = false; return Task.CompletedTask; }
+        _successMessage = null;
+        _priorityDirty = !string.Equals(EditPriority, _detail.Priority, StringComparison.OrdinalIgnoreCase);
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadEnvLinks()
+    {
+        _linkedEnvItems = await Http.GetFromJsonAsync<List<EnvironmentItemSummary>>($"/api/tickets/{Id}/env-items?customerAccountId={CustomerAccountId}");
+        StateHasChanged();
+    }
+
+    private async Task EnsureEnvItemsLoaded()
+    {
+        if (_detail is null) return;
+        _envItemsForAccount ??= await Http.GetFromJsonAsync<List<EnvironmentItemDto>>($"/api/env/items?customerAccountId={_detail.CustomerAccountId}");
+    }
+
+    private async Task ToggleLinkPanel()
+    {
+        _showLinkPanel = !_showLinkPanel;
+        if (_showLinkPanel)
+        {
+            await EnsureEnvItemsLoaded();
+        }
+    }
+
+    private async Task LinkSelectedEnvItem()
+    {
+        if (_detail is null) return;
+        if (!Guid.TryParse(_selectedEnvItemIdText, out var envId)) return;
+        var req = new TicketEnvironmentLinkRequest(_detail.CustomerAccountId, envId);
+        var resp = await Http.PostAsJsonAsync($"/api/tickets/{_detail.Id}/env-items", req);
+        if (resp.IsSuccessStatusCode)
+        {
+            await LoadEnvLinks();
+            _selectedEnvItemIdText = null;
+        }
+    }
+}

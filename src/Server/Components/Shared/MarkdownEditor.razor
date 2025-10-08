@@ -1,0 +1,63 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+<div class="rounded-md border border-slate-300">
+    <div class="flex items-center gap-1 border-b border-slate-200 bg-slate-50 px-2 py-1">
+        <button type="button" class="rounded px-2 py-1 text-sm font-semibold text-slate-700 hover:bg-slate-100" @onclick="Bold">B</button>
+        <button type="button" class="rounded px-2 py-1 text-sm italic text-slate-700 hover:bg-slate-100" @onclick="Italic">I</button>
+        <button type="button" class="rounded px-2 py-1 text-sm underline text-slate-700 hover:bg-slate-100" @onclick="Underline">U</button>
+        <div class="mx-1 h-5 w-px bg-slate-300" />
+        <button type="button" class="rounded px-2 py-1 text-sm text-slate-700 hover:bg-slate-100" @onclick="Bullet">•</button>
+        <button type="button" class="rounded px-2 py-1 text-sm text-slate-700 hover:bg-slate-100" @onclick="Numbered">1.</button>
+        @if (!string.IsNullOrWhiteSpace(PasteTargetId))
+        {
+            <div class="ml-auto text-xs text-slate-500">Paste images onto the area below</div>
+        }
+    </div>
+
+    <textarea value="@Value" @oninput="OnInputChanged" rows="6" class="w-full resize-y border-0 px-3 py-2 outline-none focus:ring-0" placeholder="@Placeholder"></textarea>
+</div>
+
+@code {
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public string? PasteTargetId { get; set; }
+    [Parameter] public EventCallback<PendingFile> OnPastedFile { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !string.IsNullOrWhiteSpace(PasteTargetId))
+        {
+            await JS.InvokeVoidAsync("helpdesk.registerPaste", PasteTargetId!, DotNetObjectReference.Create(this));
+        }
+    }
+
+    [JSInvokable]
+    public Task AddPastedFile(string name, string contentType, string base64)
+    {
+        var bytes = Convert.FromBase64String(base64);
+        var pf = new PendingFile(name, contentType, bytes);
+        return OnPastedFile.HasDelegate ? OnPastedFile.InvokeAsync(pf) : Task.CompletedTask;
+    }
+
+    private Task Bold() => InsertAsync("**bold**");
+    private Task Italic() => InsertAsync("_italic_");
+    private Task Underline() => InsertAsync("<u>underline</u>");
+    private Task Bullet() => InsertAsync("\n- ");
+    private Task Numbered() => InsertAsync("\n1. ");
+
+    private async Task InsertAsync(string text)
+    {
+        Value = string.Concat(Value ?? string.Empty, (Value is null or "" ? string.Empty : ""), text);
+        await ValueChanged.InvokeAsync(Value);
+    }
+
+    private async Task OnInputChanged(ChangeEventArgs e)
+    {
+        Value = e?.Value?.ToString();
+        await ValueChanged.InvokeAsync(Value);
+    }
+
+    // Uses PendingFile record defined in Helpdesk.Server.Components.Shared
+}

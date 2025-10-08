@@ -1,0 +1,21 @@
+﻿@page "/counter"
+@rendermode InteractiveServer
+
+<PageTitle>Counter</PageTitle>
+
+<section class="max-w-sm space-y-6">
+    <h1 class="text-3xl font-bold text-slate-900">Counter</h1>
+
+    <p role="status" class="text-lg text-slate-700">Current count: <span class="font-semibold text-indigo-600">@currentCount</span></p>
+
+    <button class="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500" @onclick="IncrementCount">Increment</button>
+</section>
+
+@code {
+    private int currentCount = 0;
+
+    private void IncrementCount()
+    {
+        currentCount++;
+    }
+}

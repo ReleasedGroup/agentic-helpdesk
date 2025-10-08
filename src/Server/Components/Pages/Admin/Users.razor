@@ -1,0 +1,527 @@
+@page "/admin/users"
+@rendermode InteractiveServer
+@using Helpdesk.Shared.Contracts
+@using Helpdesk.Shared.Auth
+@attribute [Authorize(Roles = AppRoles.Admin)]
+
+<PageTitle>Users</PageTitle>
+
+<section class="space-y-8">
+    <header class="flex flex-col gap-2">
+        <h1 class="text-3xl font-bold text-slate-900">Admin · Users</h1>
+        <p class="text-sm text-slate-600">Invite teammates and manage their roles for this tenant.</p>
+    </header>
+
+    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="border-b border-slate-200 px-6 py-5">
+            <h2 class="text-lg font-semibold text-slate-900">Invite new user</h2>
+            <p class="mt-1 text-sm text-slate-600">An invitation email will be sent (or skipped if email isn’t configured). The temporary password is shown once.</p>
+        </div>
+        <div class="space-y-4 px-6 py-6">
+            @if (!string.IsNullOrWhiteSpace(_inviteResult))
+            {
+                <div class="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800">@_inviteResult</div>
+            }
+            @if (!string.IsNullOrWhiteSpace(_inviteError))
+            {
+                <div class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">@_inviteError</div>
+            }
+
+            <div class="grid gap-4 md:grid-cols-12">
+                <label class="md:col-span-5 text-sm font-medium text-slate-700">
+                    Email
+                    <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_inviteEmail" placeholder="user@example.com" />
+                </label>
+                <div class="md:col-span-5 flex items-end gap-4">
+                    <label class="inline-flex items-center gap-2 text-sm text-slate-700">
+                        <input class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" type="checkbox" id="roleAgent" @bind="_inviteAgent" />
+                        Agent
+                    </label>
+                    <label class="inline-flex items-center gap-2 text-sm text-slate-700">
+                        <input class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" type="checkbox" id="roleAdmin" @bind="_inviteAdmin" />
+                        Admin
+                    </label>
+                </div>
+                <div class="md:col-span-2 flex items-end justify-end">
+                    <button type="button" class="inline-flex w-full items-center justify-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" disabled="@_inviting" @onclick="InviteAsync">@(_inviting ? "Inviting…" : "Invite")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-5">
+            <div>
+                <h2 class="text-lg font-semibold text-slate-900">Users</h2>
+                <p class="mt-1 text-sm text-slate-600">Toggle roles to grant or revoke access instantly.</p>
+            </div>
+            <button class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" @onclick="LoadAsync">Reload</button>
+        </div>
+        <div class="px-6 py-6">
+            <div class="overflow-hidden rounded-xl border border-slate-200">
+                <table class="min-w-full divide-y divide-slate-200 text-sm">
+                    <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
+                        <tr>
+                            <th class="px-4 py-3">Email</th>
+                            <th class="px-4 py-3">Roles</th>
+                            <th class="px-4 py-3">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 bg-white">
+                    @if (_users is null)
+                    {
+                        <tr>
+                            <td colspan="3" class="px-4 py-6 text-center text-sm text-slate-500">Loading…</td>
+                        </tr>
+                    }
+                    else if (_users.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="3" class="px-4 py-6 text-center text-sm text-slate-500">No users found.</td>
+                        </tr>
+                    }
+                    else
+                    {
+                        foreach (var u in _users)
+                        {
+                            <tr class="hover:bg-slate-50">
+                                <td class="px-4 py-3 font-medium text-slate-800">
+                                    <span>@u.Email</span>
+                                    @if (_disabledUsers.Contains(u.Id))
+                                    {
+                                        <span class="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Disabled</span>
+                                    }
+                                </td>
+                                <td class="px-4 py-3 text-slate-600">@string.Join(", ", u.Roles)</td>
+                                <td class="px-4 py-3">
+                                    <div class="flex flex-wrap items-center gap-4">
+                                        <label class="inline-flex items-center gap-2 text-sm text-slate-700">
+                                            <input class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" type="checkbox" checked="@u.Roles.Contains(AppRoles.Agent)" @onchange="e => ToggleRoleAsync(u, AppRoles.Agent, e.Value as bool? == true)" />
+                                            Agent
+                                        </label>
+                                        <label class="inline-flex items-center gap-2 text-sm text-slate-700">
+                                            <input class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" type="checkbox" checked="@u.Roles.Contains(AppRoles.Admin)" @onchange="e => ToggleRoleAsync(u, AppRoles.Admin, e.Value as bool? == true)" />
+                                            Admin
+                                        </label>
+                                        <button class="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50" @onclick="() => OpenResetDialog(u)">Reset password</button>
+                                        @if (_disabledUsers.Contains(u.Id))
+                                        {
+                                            <button class="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50" @onclick="() => OpenEnableConfirm(u)">Enable</button>
+                                        }
+                                        else
+                                        {
+                                            <button class="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50" @onclick="() => OpenDisableConfirm(u)">Disable</button>
+                                        }
+                                        <button class="inline-flex items-center rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 shadow-sm hover:bg-rose-50" @onclick="() => OpenDeleteConfirm(u)">Delete</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    </div>
+</section>
+
+@if (_showResetDialog && _resetUser is not null)
+{
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40">
+        <div class="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 class="text-lg font-semibold text-slate-900">Reset password</h3>
+            <p class="mt-1 text-sm text-slate-600">Set a new password for <span class="font-medium">@_resetUser.Email</span>. Leave empty to generate a temporary password.</p>
+            <div class="mt-4 space-y-3">
+                <label class="block text-sm font-medium text-slate-700">
+                    New password (optional)
+                    <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" type="password" @bind="_resetNewPassword" />
+                </label>
+                <div class="flex items-center justify-end gap-2 pt-1">
+                    <button class="rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100" @onclick="CloseResetDialog">Cancel</button>
+                    <button class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" disabled="@_resetBusy" @onclick="OpenResetConfirm">Set password</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_showInviteDialog)
+{
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40">
+        <div class="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 class="text-lg font-semibold text-slate-900">User invited</h3>
+            <p class="mt-1 text-sm text-slate-600">Temporary password:</p>
+            <div class="mt-3 flex items-center gap-2">
+                <div class="grow rounded-md border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-800">@_inviteTempPassword</div>
+                <button class="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50" @onclick="CopyInvitePasswordAsync">Copy</button>
+                @if (_inviteCopied)
+                {
+                    <span class="text-xs font-medium text-emerald-700">Copied!</span>
+                }
+            </div>
+            <p class="mt-2 text-xs text-slate-500">This password is shown once. Copy it now and share securely.</p>
+            <div class="mt-4 flex items-center justify-end gap-2">
+                <button class="rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100" @onclick="CloseInviteDialog">Close</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_showConfirmDialog && _confirmUser is not null)
+{
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40">
+        <div class="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <h3 class="text-lg font-semibold text-slate-900">@_confirmTitle</h3>
+            <p class="mt-1 text-sm text-slate-600">@_confirmMessage</p>
+            <div class="mt-4 flex items-center justify-end gap-2">
+                <button class="rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100" @onclick="CloseConfirmDialog">Cancel</button>
+                <button class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" disabled="@_confirmBusy" @onclick="ConfirmActionAsync">Confirm</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_showToast)
+{
+    <div class="fixed top-4 right-4 z-50">
+        <div class="flex items-start gap-3 rounded-xl border px-4 py-3 shadow-lg max-w-md @(_toastIsError ? "border-rose-200 bg-rose-50 text-rose-800" : "border-emerald-200 bg-emerald-50 text-emerald-800")">
+            <div class="text-sm">@_toastText</div>
+            <div class="ml-auto flex gap-2">
+                <button type="button" class="text-xs font-medium underline hover:opacity-80" disabled="@_inviting" @onclick="InviteAsync">Retry</button>
+                <button type="button" class="text-xs font-medium underline hover:opacity-80" @onclick="DismissToast">Dismiss</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Inject] public HttpClient Http { get; set; } = default!;
+    [Inject] public NavigationManager Nav { get; set; } = default!;
+    [Inject] public IJSRuntime JS { get; set; } = default!;
+
+    private List<UserSummary>? _users;
+    private string? _inviteEmail;
+    private bool _inviteAgent;
+    private bool _inviteAdmin;
+    private bool _inviting;
+    private string? _inviteResult;
+    private string? _inviteError;
+    private HashSet<Guid> _disabledUsers = new();
+    private bool _showResetDialog;
+    private UserSummary? _resetUser;
+    private string? _resetNewPassword;
+    private bool _resetBusy;
+    private bool _showInviteDialog;
+    private string? _inviteTempPassword;
+    private string? _inviteEmailShown;
+    private bool _inviteCopied;
+    // Toast (invite failure)
+    private bool _showToast;
+    private string? _toastText;
+    private bool _toastIsError;
+    private CancellationTokenSource? _toastCts;
+    private bool _showConfirmDialog;
+    private string? _confirmTitle;
+    private string? _confirmMessage;
+    private string? _confirmAction;
+    private UserSummary? _confirmUser;
+    private bool _confirmBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _users = await Http.GetFromJsonAsync<List<UserSummary>>("/api/users");
+        }
+        catch (Exception ex)
+        {
+            _users = new();
+            _inviteError = $"Failed to load users: {ex.Message}";
+            ShowToast(_inviteError, isError: true);
+        }
+        try
+        {
+            var ids = await Http.GetFromJsonAsync<List<Guid>>("/api/users/disabled");
+            _disabledUsers = ids is null ? new() : ids.ToHashSet();
+        }
+        catch { _disabledUsers = new(); }
+        StateHasChanged();
+    }
+
+    private async Task InviteAsync()
+    {
+        _inviteError = null;
+        _inviteResult = null;
+        if (string.IsNullOrWhiteSpace(_inviteEmail))
+        {
+            _inviteError = "Email is required.";
+            return;
+        }
+        if (!_inviteEmail!.Contains('@'))
+        {
+            _inviteError = "Please enter a valid email address.";
+            return;
+        }
+        _inviting = true;
+        try
+        {
+            var roles = new List<string>();
+            if (_inviteAgent) roles.Add(AppRoles.Agent);
+            if (_inviteAdmin) roles.Add(AppRoles.Admin);
+            var resp = await Http.PostAsJsonAsync("/api/users/invite", new UserInviteRequest(_inviteEmail!, roles.ToArray()));
+            if (!resp.IsSuccessStatusCode)
+            {
+                var detail = await resp.Content.ReadAsStringAsync();
+                _inviteError = $"Invite failed: {detail}";
+                ShowToast(_inviteError, isError: true);
+                return;
+            }
+            UserInviteResponse? invited = null;
+            try { invited = await resp.Content.ReadFromJsonAsync<UserInviteResponse>(); }
+            catch
+            {
+                // Fallback to raw string if deserialization fails
+                var raw = await resp.Content.ReadAsStringAsync();
+                _inviteError = $"Invite succeeded but response could not be parsed. Raw: {raw}";
+                return;
+            }
+            if (invited is null)
+            {
+                _inviteError = "Invite succeeded but response was empty.";
+                return;
+            }
+            _inviteEmailShown = invited.Email;
+            _inviteTempPassword = invited.TemporaryPassword;
+            _showInviteDialog = true;
+            // Use generic success text to avoid strict text collisions in E2E
+            _inviteResult = "Invitation sent.";
+            _inviteEmail = string.Empty; _inviteAgent = _inviteAdmin = false;
+            await LoadAsync();
+        }
+        finally
+        {
+            _inviting = false;
+        }
+    }
+
+    private async Task ToggleRoleAsync(UserSummary user, string role, bool enabled)
+    {
+        // Compute desired roles set
+        var desired = user.Roles.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (enabled) desired.Add(role); else desired.Remove(role);
+        var body = new UserRolesUpdateRequest(desired.ToArray());
+        var resp = await Http.PostAsJsonAsync($"/api/users/{user.Id}/roles", body);
+        if (resp.IsSuccessStatusCode)
+        {
+            var updated = await resp.Content.ReadFromJsonAsync<UserSummary>();
+            var idx = _users!.FindIndex(u => u.Id == user.Id);
+            if (idx >= 0 && updated is not null) _users![idx] = updated;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenResetDialog(UserSummary user)
+    {
+        _resetUser = user;
+        _resetNewPassword = string.Empty;
+        _showResetDialog = true;
+    }
+
+    private void CloseResetDialog()
+    {
+        _showResetDialog = false;
+        _resetUser = null;
+        _resetNewPassword = string.Empty;
+    }
+
+    private async Task ConfirmResetAsync()
+    {
+        if (_resetUser is null) return;
+        _resetBusy = true;
+        try
+        {
+            var resp = await Http.PostAsJsonAsync($"/api/users/{_resetUser.Id}/password", new UserPasswordResetRequest(_resetNewPassword));
+            if (!resp.IsSuccessStatusCode)
+            {
+                var detail = await resp.Content.ReadAsStringAsync();
+                _inviteError = $"Password reset failed: {detail}";
+                return;
+            }
+            var body = await resp.Content.ReadFromJsonAsync<UserPasswordResetResponse>();
+            _inviteResult = $"Password reset for {_resetUser.Email}. New password: {body!.Password}";
+            CloseResetDialog();
+        }
+        finally
+        {
+            _resetBusy = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task DisableAsync(UserSummary user)
+    {
+        var resp = await Http.PostAsync($"/api/users/{user.Id}/disable", content: null);
+        if (resp.IsSuccessStatusCode)
+        {
+            _disabledUsers.Add(user.Id);
+            StateHasChanged();
+        }
+    }
+
+    private async Task EnableAsync(UserSummary user)
+    {
+        var resp = await Http.PostAsync($"/api/users/{user.Id}/enable", content: null);
+        if (resp.IsSuccessStatusCode)
+        {
+            _disabledUsers.Remove(user.Id);
+            StateHasChanged();
+        }
+    }
+
+    private async Task ConfirmDeleteAsync(UserSummary user)
+    {
+        var resp = await Http.DeleteAsync($"/api/users/{user.Id}");
+        if (resp.IsSuccessStatusCode)
+        {
+            _users!.RemoveAll(u => u.Id == user.Id);
+            _disabledUsers.Remove(user.Id);
+            StateHasChanged();
+        }
+        else
+        {
+            var detail = await resp.Content.ReadAsStringAsync();
+            _inviteError = $"Delete failed: {detail}";
+        }
+    }
+
+    private void OpenConfirmDialog(string action, UserSummary user)
+    {
+        _confirmUser = user;
+        _confirmAction = action;
+        if (action == "disable")
+        {
+            _confirmTitle = "Disable user";
+            _confirmMessage = $"Disable '{user.Email}'? They will be unable to sign in until enabled.";
+        }
+        else if (action == "enable")
+        {
+            _confirmTitle = "Enable user";
+            _confirmMessage = $"Enable '{user.Email}'? They will be able to sign in again.";
+        }
+        else if (action == "delete")
+        {
+            _confirmTitle = "Delete user";
+            _confirmMessage = $"Delete '{user.Email}'? This cannot be undone.";
+        }
+        _showConfirmDialog = true;
+    }
+
+    private void OpenEnableConfirm(UserSummary user) => OpenConfirmDialog("enable", user);
+    private void OpenDisableConfirm(UserSummary user) => OpenConfirmDialog("disable", user);
+    private void OpenDeleteConfirm(UserSummary user) => OpenConfirmDialog("delete", user);
+
+    private void CloseConfirmDialog()
+    {
+        _showConfirmDialog = false;
+        _confirmUser = null;
+        _confirmAction = null;
+        _confirmTitle = null;
+        _confirmMessage = null;
+        _confirmBusy = false;
+    }
+
+    private async Task ConfirmActionAsync()
+    {
+        if (_confirmUser is null || string.IsNullOrWhiteSpace(_confirmAction)) { CloseConfirmDialog(); return; }
+        _confirmBusy = true;
+        try
+        {
+            if (_confirmAction == "disable")
+            {
+                await DisableAsync(_confirmUser);
+            }
+            else if (_confirmAction == "enable")
+            {
+                await EnableAsync(_confirmUser);
+            }
+            else if (_confirmAction == "delete")
+            {
+                await ConfirmDeleteAsync(_confirmUser);
+            }
+            else if (_confirmAction == "reset")
+            {
+                await ConfirmResetAsync();
+            }
+            CloseConfirmDialog();
+        }
+        finally { _confirmBusy = false; }
+    }
+
+    private async Task CopyInvitePasswordAsync()
+    {
+        if (!string.IsNullOrEmpty(_inviteTempPassword))
+        {
+            try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", _inviteTempPassword); }
+            catch { /* ignore */ }
+            _inviteCopied = true;
+            await Task.Delay(1500);
+            _inviteCopied = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void CloseInviteDialog()
+    {
+        _inviteCopied = false;
+        _showInviteDialog = false;
+        _inviteResult = null;
+    }
+
+    private void OpenResetConfirm()
+    {
+        if (_resetUser is null) return;
+        _confirmUser = _resetUser;
+        _confirmAction = "reset";
+        _confirmTitle = "Confirm password reset";
+        if (string.IsNullOrWhiteSpace(_resetNewPassword))
+            _confirmMessage = $"Generate a temporary password for '{_resetUser.Email}'?";
+        else
+            _confirmMessage = $"Set a new password for '{_resetUser.Email}'?";
+        _showConfirmDialog = true;
+    }
+
+    private void ShowToast(string? text, bool isError = false, int durationMs = 6000)
+    {
+        _toastText = string.IsNullOrWhiteSpace(text) ? (isError ? "An error occurred." : "Done") : text;
+        _toastIsError = isError;
+        _showToast = true;
+        _toastCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _toastCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(durationMs, cts.Token);
+                if (!cts.IsCancellationRequested)
+                {
+                    _showToast = false;
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+            catch { /* cancelled */ }
+        });
+        StateHasChanged();
+    }
+
+    private void DismissToast()
+    {
+        _toastCts?.Cancel();
+        _showToast = false;
+    }
+}

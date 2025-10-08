@@ -1,0 +1,359 @@
+@page "/admin/ai-agents"
+@rendermode InteractiveServer
+@using Helpdesk.Shared.Contracts
+@inject IConfiguration Configuration
+@using Helpdesk.Shared.Auth
+@attribute [Authorize(Roles = AppRoles.Admin)]
+
+<PageTitle>AI Agents</PageTitle>
+
+<section class="space-y-8">
+    <header class="flex flex-col gap-2">
+        <h1 class="text-3xl font-bold text-slate-900">Admin · AI Agents</h1>
+        <p class="text-sm text-slate-600">Create and manage AI agents. Upload avatars and enable them when ready.</p>
+    </header>
+
+    @if (!_aiEnabled)
+    {
+        <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            AI features are disabled by configuration. Set <code class="rounded bg-slate-100 px-1 py-0.5 font-mono">AI__Enabled=true</code> and restart to manage AI agents.
+        </div>
+    }
+
+    @if (_aiEnabled)
+    {
+    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="border-b border-slate-200 px-6 py-5">
+            <h2 class="text-lg font-semibold text-slate-900">New AI Agent</h2>
+            <p class="mt-1 text-sm text-slate-600">Create a new AI agent user and profile.</p>
+        </div>
+        <div class="space-y-4 px-6 py-6">
+            @if (!string.IsNullOrWhiteSpace(_createError))
+            {
+                <div class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">@_createError</div>
+            }
+            <div class="grid gap-4 md:grid-cols-12">
+                <label class="md:col-span-4 text-sm font-medium text-slate-700">
+                    Email
+                    <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_createEmail" placeholder="ai-bot@example.com" />
+                </label>
+                <label class="md:col-span-4 text-sm font-medium text-slate-700">
+                    Name
+                    <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_createName" placeholder="AI Tier1 Bot" />
+                </label>
+                <label class="md:col-span-4 text-sm font-medium text-slate-700">
+                    Description
+                    <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_createDescription" placeholder="Short description" />
+                </label>
+                <div class="md:col-span-12 flex items-end justify-end">
+                    <button type="button" class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" disabled="@_creating" @onclick="CreateAsync">@(_creating ? "Creating…" : "Create")</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="flex items-center justify-between border-b border-slate-200 px-6 py-5">
+            <h2 class="text-lg font-semibold text-slate-900">AI Agents</h2>
+            <button class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" @onclick="LoadAsync">Reload</button>
+        </div>
+        <div class="px-6 py-6">
+            <div class="overflow-hidden rounded-xl border border-slate-200">
+                <table class="min-w-full divide-y divide-slate-200 text-sm">
+                    <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
+                        <tr>
+                            <th class="px-4 py-3">Avatar</th>
+                            <th class="px-4 py-3">Name</th>
+                            <th class="px-4 py-3">Email</th>
+                            <th class="px-4 py-3">Enabled</th>
+                            <th class="px-4 py-3">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 bg-white">
+                    @if (_agents is null)
+                    {
+                        <tr>
+                            <td colspan="5" class="px-4 py-6 text-center text-sm text-slate-500">Loading…</td>
+                        </tr>
+                    }
+                    else if (_agents.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="5" class="px-4 py-6 text-center text-sm text-slate-500">No AI agents found.</td>
+                        </tr>
+                    }
+                    else
+                    {
+                        foreach (var a in _agents)
+                        {
+                            <tr class="hover:bg-slate-50">
+                                <td class="px-4 py-3">
+                                    @if (!string.IsNullOrWhiteSpace(a.AvatarImageUrl))
+                                    {
+                                        <img src="@a.AvatarImageUrl" alt="Avatar" class="h-10 w-10 rounded-full object-cover border border-slate-200" />
+                                    }
+                                    else
+                                    {
+                                        <div class="h-10 w-10 rounded-full border border-slate-200 bg-slate-100"></div>
+                                    }
+                                </td>
+                                <td class="px-4 py-3 font-medium text-slate-800">@a.Name</td>
+                                <td class="px-4 py-3 text-slate-700">@a.Email</td>
+                                <td class="px-4 py-3">
+                                    <input type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" checked="@a.IsEnabled" @onchange="e => ToggleEnabledAsync(a, e.Value as bool? == true)" />
+                                </td>
+                                <td class="px-4 py-3">
+                                    <button class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50 mr-2" @onclick="() => OpenEdit(a)">Edit</button>
+                                    <button class="rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-700 shadow-sm hover:bg-rose-50" @onclick="() => ConfirmDelete(a)">Delete</button>
+                                </td>
+                            </tr>
+                        }
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    @if (_editing is not null)
+    {
+        <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div class="border-b border-slate-200 px-6 py-5">
+                <h2 class="text-lg font-semibold text-slate-900">Edit AI Agent</h2>
+            </div>
+            <div class="px-6 py-6 space-y-4">
+                <div class="grid gap-4 md:grid-cols-12">
+                    <label class="md:col-span-4 text-sm font-medium text-slate-700">
+                        Name
+                        <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_editName" />
+                    </label>
+                    <label class="md:col-span-8 text-sm font-medium text-slate-700">
+                        Description
+                        <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_editDescription" />
+                    </label>
+                    <label class="md:col-span-6 text-sm font-medium text-slate-700">
+                        Provider
+                        <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_editProvider" placeholder="OpenAI" />
+                    </label>
+                    <label class="md:col-span-6 text-sm font-medium text-slate-700">
+                        Model
+                        <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="_editModel" placeholder="gpt-4.1" />
+                    </label>
+                    <label class="md:col-span-12 text-sm font-medium text-slate-700">
+                        System Prompt
+                        <textarea class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400 h-36" @bind="_editSystemPrompt" placeholder="Optional system prompt to guide the AI agent"></textarea>
+                    </label>
+                </div>
+
+                <div class="flex items-center gap-4">
+                    <div>
+                        @if (!string.IsNullOrWhiteSpace(_editing.AvatarImageUrl))
+                        {
+                            <img src="@_editing.AvatarImageUrl" alt="Avatar" class="h-16 w-16 rounded-full object-cover border border-slate-200" />
+                        }
+                        else
+                        {
+                            <div class="h-16 w-16 rounded-full border border-slate-200 bg-slate-100"></div>
+                        }
+                    </div>
+                    <InputFile OnChange="OnAvatarSelected" />
+                    <button class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" disabled="@(_avatarFile is null || _avatarUploading)" @onclick="UploadAvatarAsync">@(_avatarUploading ? "Uploading…" : "Upload Avatar")</button>
+                </div>
+
+                <div class="flex items-center justify-end gap-2">
+                    <button class="rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100" @onclick="CloseEdit">Close</button>
+                    <button class="inline-flex items-center justify-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" disabled="@_saving" @onclick="SaveAsync">@(_saving ? "Saving…" : "Save")</button>
+                </div>
+            </div>
+        </div>
+    }
+    }
+
+    @if (_confirmDelete is not null)
+    {
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40">
+            <div class="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+                <h3 class="text-lg font-semibold text-slate-900">Delete AI Agent</h3>
+                <p class="mt-1 text-sm text-slate-600">Are you sure you want to delete '@_confirmDelete.Name'?</p>
+                <div class="mt-4 flex items-center justify-end gap-2">
+                    <button class="rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100" @onclick="() => _confirmDelete = null">Cancel</button>
+                    <button class="inline-flex items-center justify-center rounded-md bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-rose-500" @onclick="DeleteAsync">Delete</button>
+                </div>
+            </div>
+        </div>
+    }
+</section>
+
+@code {
+    [Inject] public HttpClient Http { get; set; } = default!;
+
+    private bool _aiEnabled;
+    private List<AiAgentSummary>? _agents;
+    private string? _createEmail;
+    private string? _createName;
+    private string? _createDescription;
+    private bool _creating;
+    private string? _createError;
+
+    private AiAgentSummary? _editing;
+    private string? _editName;
+    private string? _editDescription;
+    private string? _editProvider;
+    private string? _editModel;
+    private string? _editSystemPrompt;
+    private bool _saving;
+
+    private AiAgentSummary? _confirmDelete;
+
+    private IBrowserFile? _avatarFile;
+    private bool _avatarUploading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _aiEnabled = (Configuration.GetValue<bool?>("AI:Enabled") ?? false)
+            || (Configuration.GetValue<bool?>("AI__Enabled") ?? false);
+        if (_aiEnabled)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _agents = await Http.GetFromJsonAsync<List<AiAgentSummary>>("/api/ai/agents");
+        StateHasChanged();
+    }
+
+    private async Task CreateAsync()
+    {
+        _creating = true; _createError = null;
+        try
+        {
+            var req = new AiAgentCreateRequest(_createEmail ?? string.Empty, _createName ?? string.Empty, _createDescription, null, null, null, null);
+            var resp = await Http.PostAsJsonAsync("/api/ai/agents", req);
+            if (resp.IsSuccessStatusCode)
+            {
+                _createEmail = _createName = _createDescription = null;
+                await LoadAsync();
+            }
+            else
+            {
+                _createError = $"Failed to create agent ({(int)resp.StatusCode}).";
+            }
+        }
+        finally { _creating = false; }
+    }
+
+    private async void OpenEdit(AiAgentSummary a)
+    {
+        _editing = a;
+        _editName = a.Name;
+        _editDescription = a.Description;
+        _editProvider = a.Provider;
+        _editModel = a.Model;
+        _editSystemPrompt = null;
+
+        try
+        {
+            var detail = await Http.GetFromJsonAsync<AiAgentDetail>($"/api/ai/agents/{a.Id}");
+            if (detail is not null)
+            {
+                _editSystemPrompt = detail.SystemPrompt;
+            }
+        }
+        catch { /* ignore and allow manual entry */ }
+    }
+
+    private void CloseEdit()
+    {
+        _editing = null;
+        _avatarFile = null;
+        _avatarUploading = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_editing is null) return;
+        _saving = true;
+        try
+        {
+            var req = new AiAgentUpdateRequest(_editName ?? _editing.Name, _editDescription, _editing.IsEnabled, _editProvider, _editModel, _editSystemPrompt);
+            var resp = await Http.PutAsJsonAsync($"/api/ai/agents/{_editing.Id}", req);
+            if (resp.IsSuccessStatusCode)
+            {
+                var updated = await resp.Content.ReadFromJsonAsync<AiAgentSummary>();
+                if (updated is not null)
+                {
+                    var i = _agents!.FindIndex(x => x.Id == updated.Id);
+                    if (i >= 0) _agents![i] = updated;
+                    _editing = updated;
+                }
+            }
+        }
+        finally { _saving = false; }
+    }
+
+    private async Task ToggleEnabledAsync(AiAgentSummary a, bool enabled)
+    {
+        var req = new AiAgentUpdateRequest(a.Name, a.Description, enabled, a.Provider, a.Model, null);
+        var resp = await Http.PutAsJsonAsync($"/api/ai/agents/{a.Id}", req);
+        if (resp.IsSuccessStatusCode)
+        {
+            var updated = await resp.Content.ReadFromJsonAsync<AiAgentSummary>();
+            if (updated is not null)
+            {
+                var i = _agents!.FindIndex(x => x.Id == updated.Id);
+                if (i >= 0) _agents![i] = updated;
+                if (_editing?.Id == updated.Id) _editing = updated;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private void ConfirmDelete(AiAgentSummary a) => _confirmDelete = a;
+
+    private async Task DeleteAsync()
+    {
+        if (_confirmDelete is null) return;
+        var resp = await Http.DeleteAsync($"/api/ai/agents/{_confirmDelete.Id}");
+        if (resp.IsSuccessStatusCode)
+        {
+            _agents!.RemoveAll(x => x.Id == _confirmDelete.Id);
+            if (_editing?.Id == _confirmDelete.Id) _editing = null;
+        }
+        _confirmDelete = null;
+        StateHasChanged();
+    }
+
+    private void OnAvatarSelected(InputFileChangeEventArgs e) => _avatarFile = e.File;
+
+    private async Task UploadAvatarAsync()
+    {
+        if (_editing is null || _avatarFile is null) return;
+        _avatarUploading = true;
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            await using var fs = _avatarFile.OpenReadStream(2 * 1024 * 1024);
+            var content = new StreamContent(fs);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(_avatarFile.ContentType ?? "application/octet-stream");
+            form.Add(content, "file", _avatarFile.Name);
+            var resp = await Http.PostAsync($"/api/ai/agents/{_editing.Id}/avatar", form);
+            if (resp.IsSuccessStatusCode)
+            {
+                var result = await resp.Content.ReadFromJsonAsync<AiAgentAvatarUploadResponse>();
+                if (result is not null)
+                {
+                    var i = _agents!.FindIndex(x => x.Id == _editing.Id);
+                    if (i >= 0)
+                    {
+                        var updated = _agents![i] with { AvatarImageUrl = result.AvatarImageUrl };
+                        _agents![i] = updated;
+                        _editing = updated;
+                    }
+                }
+            }
+        }
+        finally { _avatarUploading = false; }
+    }
+}

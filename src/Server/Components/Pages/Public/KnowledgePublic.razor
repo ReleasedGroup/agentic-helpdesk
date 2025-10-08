@@ -1,0 +1,222 @@
+@page "/public/kb"
+@using Helpdesk.Shared.Contracts
+@using Microsoft.EntityFrameworkCore
+@inject Helpdesk.Server.Data.ApplicationDbContext Db
+@inject NavigationManager Nav
+
+<PageTitle>Knowledge Base</PageTitle>
+
+<section class="max-w-5xl">
+    <h1 class="text-2xl font-bold text-slate-900">Knowledge Base</h1>
+    <p class="mt-1 text-slate-600">Browse published articles.</p>
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label class="block">
+            <span class="text-sm font-medium text-slate-700">Category</span>
+            <input @bind="Category" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="e.g., Networking" />
+        </label>
+        <label class="block">
+            <span class="text-sm font-medium text-slate-700">Search</span>
+            <input @bind="Search" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="Search title or content" />
+        </label>
+        <label class="block">
+            <span class="text-sm font-medium text-slate-700">Tags (comma-separated)</span>
+            <input @bind="Tags" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="network,azure" />
+        </label>
+    </div>
+
+    <div class="mt-3 flex items-center gap-3">
+        <button class="rounded-md bg-indigo-600 px-4 py-2 text-white shadow hover:bg-indigo-500" @onclick="Load">Load</button>
+        <button class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" @onclick="ClearAll">Clear all filters</button>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="mt-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">@_error</div>
+    }
+
+    @* Category tiles *@
+    @if (_categories is not null && _categories.Count > 0)
+    {
+        <div class="mt-6">
+            <div class="flex items-center justify-between">
+                <h2 class="text-lg font-semibold text-slate-900">Browse by category</h2>
+                @if (!string.IsNullOrWhiteSpace(Category))
+                {
+                    <button class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+                            @onclick="ClearCategory">Clear category</button>
+                }
+            </div>
+            <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                @foreach (var c in _categories)
+                {
+                    <button class="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 text-left shadow-sm hover:bg-slate-50"
+                            @onclick="(() => SelectCategory(c.Name))" title="Filter by category">
+                        <span class="text-sm font-medium text-slate-800">@c.Name</span>
+                        <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">@c.Count</span>
+                    </button>
+                }
+            </div>
+        </div>
+    }
+
+    <div class="mt-6 grid gap-4">
+        @if (_articles is null)
+        {
+            <p class="text-sm text-slate-500">Enter filters and click Load to search articles.</p>
+        }
+        else if (_articles.Count == 0)
+        {
+            <p class="text-sm text-slate-500">No articles found.</p>
+        }
+        else
+        {
+            @foreach (var a in _articles)
+            {
+                var href = $"/public/kb/{a.Id}{(string.IsNullOrWhiteSpace(CustomerAccountId) ? string.Empty : $"?customerAccountId={CustomerAccountId}")}";
+                <a href="@href" class="block rounded-lg border border-slate-200 bg-white p-4 shadow-sm hover:bg-slate-50">
+                    <h3 class="text-lg font-semibold text-slate-900">@a.Title</h3>
+                    @if (!string.IsNullOrWhiteSpace(a.Tags))
+                    {
+                        <div class="mt-1 text-xs text-indigo-700">@a.Tags</div>
+                    }
+                    <p class="mt-2 text-sm text-slate-700">@Truncate(a.Content ?? string.Empty, 240)</p>
+                </a>
+            }
+        }
+    </div>
+</section>
+
+@code {
+    private string? CustomerAccountId { get; set; }
+    private string? Search { get; set; }
+    private string? Category { get; set; }
+    private string? Tags { get; set; }
+    private List<KnowledgeArticleDto>? _articles;
+    private List<KnowledgeCategorySummary>? _categories;
+    private string? _error;
+    
+
+    private static string Truncate(string input, int max)
+        => input.Length <= max ? input : input.Substring(0, max).TrimEnd() + "…";
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Hydrate filters from query string to support deep links
+        var uri = Nav.ToAbsoluteUri(Nav.Uri);
+        if (!string.IsNullOrEmpty(uri.Query))
+        {
+            var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+            CustomerAccountId = query["customerAccountId"] ?? CustomerAccountId;
+            Search = query["q"] ?? Search;
+            Category = query["category"] ?? Category;
+            Tags = query["tags"] ?? Tags;
+        }
+
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        _error = null;
+        try
+        {
+            // Reflect current filters in the URL for shareable deep links
+            UpdateUrl();
+            Guid? acc = null;
+            if (Guid.TryParse(CustomerAccountId, out var parsedAcc)) acc = parsedAcc;
+
+            var query = Db.KnowledgeArticles.AsNoTracking().AsQueryable();
+            if (acc is Guid a)
+                query = query.Where(x => x.CustomerAccountId == null || x.CustomerAccountId == a);
+            else
+                query = query.Where(x => x.CustomerAccountId == null);
+
+            // Public KB lists only published articles
+            query = query.Where(x => x.Published);
+
+            if (!string.IsNullOrWhiteSpace(Search))
+            {
+                var like = Search.Trim().ToLower();
+                query = query.Where(x =>
+                    (x.Title != null && EF.Functions.Like(x.Title.ToLower(), $"%{like}%")) ||
+                    (x.Content != null && EF.Functions.Like(x.Content.ToLower(), $"%{like}%"))
+                );
+            }
+
+            if (!string.IsNullOrWhiteSpace(Category))
+            {
+                var cat = Category.Trim().ToLower();
+                query = query.Where(x => x.Category != null && x.Category.ToLower() == cat);
+            }
+
+            if (!string.IsNullOrWhiteSpace(Tags))
+            {
+                var tagSet = Tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(t => t.ToLowerInvariant())
+                    .ToArray();
+                if (tagSet.Length > 0)
+                {
+                    query = query.Where(x => x.Tags != null && tagSet.Any(t => ("," + x.Tags!.ToLower() + ",").Contains("," + t + ",")));
+                }
+            }
+
+            _articles = await query
+                .OrderByDescending(x => x.UpdatedAt)
+                .Take(50)
+                .Select(a => new KnowledgeArticleDto(a.Id, a.CustomerAccountId, a.Title, a.Content, a.Category, a.Tags, a.Published, a.CreatedAt, a.UpdatedAt))
+                .ToListAsync();
+            _categories = _articles?
+                .Where(a => !string.IsNullOrWhiteSpace(a.Category))
+                .GroupBy(a => a.Category!, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new KnowledgeCategorySummary(g.Key, g.Count()))
+                .OrderBy(c => c.Name)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task SelectCategory(string name)
+    {
+        Category = name;
+        await Load();
+    }
+
+    private async Task ClearCategory()
+    {
+        Category = null;
+        await Load();
+    }
+
+    private async Task ClearAll()
+    {
+        Category = null;
+        Search = null;
+        Tags = null;
+        await Load();
+    }
+
+    private void UpdateUrl()
+    {
+        var basePath = "/public/kb";
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(CustomerAccountId) && Guid.TryParse(CustomerAccountId, out var acc))
+            parts.Add($"customerAccountId={Uri.EscapeDataString(acc.ToString())}");
+        if (!string.IsNullOrWhiteSpace(Search))
+            parts.Add($"q={Uri.EscapeDataString(Search!)}");
+        if (!string.IsNullOrWhiteSpace(Category))
+            parts.Add($"category={Uri.EscapeDataString(Category!)}");
+        if (!string.IsNullOrWhiteSpace(Tags))
+            parts.Add($"tags={Uri.EscapeDataString(Tags!)}");
+
+        var qs = parts.Count > 0 ? ("?" + string.Join("&", parts)) : string.Empty;
+        var target = basePath + qs;
+        if (!string.Equals(Nav.Uri, Nav.ToAbsoluteUri(target).ToString(), StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo(target, replace: true);
+        }
+    }
+}

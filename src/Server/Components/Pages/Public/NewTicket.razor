@@ -1,0 +1,169 @@
+@page "/public/ticket"
+@rendermode InteractiveServer
+@using Helpdesk.Shared.Contracts
+@using Helpdesk.Server.Components.Shared
+@using Microsoft.AspNetCore.Components.Forms
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+<PageTitle>New Ticket</PageTitle>
+
+<section class="max-w-2xl">
+    <h1 class="text-2xl font-bold text-slate-900">Create a Ticket</h1>
+    <p class="mt-1 text-slate-600">Submit an issue without signing in. Your ticket will be scoped to a Customer Account based on your email domain.</p>
+
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <div class="mt-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">@_error</div>
+    }
+
+    @if (_created is not null)
+    {
+        <div class="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-4">
+            <div class="font-medium text-emerald-800">Ticket created</div>
+            <div class="text-emerald-700 text-sm mt-1">Ticket #@_created.Number — @(_created.Title)</div>
+        </div>
+    }
+
+    <div class="mt-4 grid gap-3">
+        <label class="block">
+            <span class="text-sm font-medium text-slate-700">Your Email Address</span>
+            <input @bind="Email" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="you@company.com" />
+        </label>
+        <label class="block">
+            <span class="text-sm font-medium text-slate-700">Title</span>
+            <input @bind="Title" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="Brief summary" />
+        </label>
+        <label class="block">
+            <span class="text-sm font-medium text-slate-700">Description</span>
+            <MarkdownEditor @bind-Value="Description" Placeholder="Describe the issue" PasteTargetId="public-ticket-paste" />
+        </label>
+        <div class="block">
+            <span class="text-sm font-medium text-slate-700">Attachments</span>
+            <div id="public-ticket-paste" class="mt-1 rounded-md border border-dashed border-slate-300 bg-slate-50 p-3 text-slate-600">
+                <div class="flex items-center justify-between gap-3">
+                    <div>
+                        <div>Drag & drop, click to select, or paste images here.</div>
+                        <div class="text-xs text-slate-500">Max 10 MB per file; images, PDFs, text logs allowed.</div>
+                    </div>
+                    <InputFile OnChange="OnFilesSelectedAsync" multiple accept="image/*,.pdf,.txt,.csv,.zip,.json,.log" />
+                </div>
+                @if (_files.Count > 0)
+                {
+                    <ul class="mt-2 list-disc pl-5 text-sm text-slate-700">
+                        @foreach (var f in _files)
+                        {
+                            <li>@f.Name (@FormatSize(f.Size))</li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+        <div class="mt-2">
+            <button class="rounded-md bg-indigo-600 px-4 py-2 text-white shadow hover:bg-indigo-500" @onclick="CreateTicket" disabled="@_busy">@(_busy ? "Submitting..." : "Submit Ticket")</button>
+        </div>
+    </div>
+</section>
+
+@code {
+    private string? Email { get; set; }
+    private string? Title { get; set; }
+    private string? Description { get; set; }
+    private bool _busy;
+    private string? _error;
+    private PublicTicketCreateResponse? _created;
+    private readonly List<PendingFile> _files = new();
+
+    private async Task CreateTicket()
+    {
+        _error = null; _created = null;
+        if (string.IsNullOrWhiteSpace(Email) || !Email.Contains('@') || Email.StartsWith('@') || Email.EndsWith('@'))
+        {
+            _error = "Enter a valid email address.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(Title))
+        {
+            _error = "Title is required.";
+            return;
+        }
+        _busy = true;
+        try
+        {
+            var req = new PublicTicketCreateRequest(Email!.Trim(), Title!.Trim(), string.IsNullOrWhiteSpace(Description) ? null : Description);
+            var resp = await Http.PostAsJsonAsync("/api/public/tickets", req);
+            if (!resp.IsSuccessStatusCode)
+            {
+                _error = $"Failed to create ticket: {(int)resp.StatusCode}";
+                return;
+            }
+            _created = await resp.Content.ReadFromJsonAsync<PublicTicketCreateResponse>();
+
+            // Upload queued attachments
+            if (_created is not null && _files.Count > 0)
+            {
+                foreach (var f in _files)
+                {
+                    using var content = new MultipartFormDataContent();
+                    content.Add(new StringContent(_created.CustomerAccountId.ToString()), name: "customerAccountId");
+                    var fileContent = new ByteArrayContent(f.Content);
+                    if (!string.IsNullOrWhiteSpace(f.ContentType)) fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(f.ContentType);
+                    content.Add(fileContent, name: "file", fileName: f.Name);
+                    var up = await Http.PostAsync($"/api/tickets/{_created.Id}/attachments", content);
+                    if (!up.IsSuccessStatusCode)
+                    {
+                        _error = $"Attachment upload failed: {(int)up.StatusCode}";
+                        break;
+                    }
+                }
+            }
+
+            Title = Description = null;
+            Email = null;
+            _files.Clear();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OnFilesSelectedAsync(InputFileChangeEventArgs e)
+    {
+        const long max = 10 * 1024 * 1024; // 10 MB
+        foreach (var f in e.GetMultipleFiles())
+        {
+            try
+            {
+                var name = string.IsNullOrWhiteSpace(f.Name) ? "file" : Path.GetFileName(f.Name);
+                var contentType = string.IsNullOrWhiteSpace(f.ContentType) ? "application/octet-stream" : f.ContentType;
+                await using var stream = f.OpenReadStream(max);
+                using var ms = new MemoryStream();
+                await stream.CopyToAsync(ms);
+                _files.Add(new PendingFile(name, contentType, ms.ToArray()));
+            }
+            catch (Exception ex)
+            {
+                _error = ex.Message;
+                break;
+            }
+        }
+    }
+
+    private static string FormatSize(long size)
+    {
+        if (size > 1024 * 1024) return $"{size / (1024d * 1024d):0.0} MB";
+        if (size > 1024) return $"{size / 1024d:0.0} KB";
+        return $"{size} B";
+    }
+
+    private record PendingFile(string Name, string ContentType, byte[] Content)
+    {
+        public long Size => Content.LongLength;
+    }
+}

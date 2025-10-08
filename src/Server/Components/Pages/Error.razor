@@ -1,0 +1,36 @@
+﻿@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Error</PageTitle>
+
+<section class="max-w-3xl space-y-6">
+    <div class="space-y-2">
+        <h1 class="text-3xl font-bold text-rose-600">Something went wrong</h1>
+        <p class="text-sm text-slate-600">An unexpected error occurred while processing your request.</p>
+    </div>
+
+    @if (ShowRequestId)
+    {
+        <div class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 shadow-sm">
+            <span class="font-medium text-slate-900">Request ID:</span> <code class="ml-1 rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-700">@RequestId</code>
+        </div>
+    }
+
+    <div class="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-800">
+        <h2 class="text-lg font-semibold text-amber-900">Development mode</h2>
+        <p>Switch to <strong>Development</strong> mode to see detailed error information while debugging locally.</p>
+        <p><strong>Production environments should remain in non-development mode</strong> to avoid exposing sensitive details.</p>
+        <p>Set the <code class="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs text-amber-800">ASPNETCORE_ENVIRONMENT</code> environment variable to <strong>Development</strong> and restart the app to enable detailed errors.</p>
+    </div>
+</section>
+
+@code{
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+    private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

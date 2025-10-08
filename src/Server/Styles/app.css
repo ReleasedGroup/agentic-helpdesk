@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Minimal base styles for the app */
+@layer base {
+  html, body {
+    @apply antialiased text-gray-900 bg-gray-50;
+  }
+  a { @apply text-sky-700 hover:text-sky-800 underline-offset-4; }
+}
+
+/* Example component utilities */
+@layer components {
+  .btn-primary { @apply inline-flex items-center gap-2 rounded-md bg-sky-600 px-4 py-2 text-white shadow-sm hover:bg-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-500; }
+  /* Shared Markdown content styling */
+  .md-content {
+    @apply text-slate-800 leading-relaxed;
+  }
+  .md-content h1 { @apply mt-6 mb-3 text-3xl font-semibold text-slate-900; }
+  .md-content h2 { @apply mt-5 mb-2 text-2xl font-semibold text-slate-900; }
+  .md-content h3 { @apply mt-4 mb-2 text-xl font-semibold text-slate-900; }
+  .md-content h4 { @apply mt-4 mb-2 text-lg font-semibold text-slate-900; }
+  .md-content p { @apply my-3; }
+  .md-content a { @apply text-indigo-700 underline-offset-4 hover:text-indigo-800; }
+  .md-content ul { @apply my-3 list-disc pl-6; }
+  .md-content ol { @apply my-3 list-decimal pl-6; }
+  .md-content blockquote { @apply my-3 border-l-4 border-slate-300 pl-4 italic text-slate-700; }
+  .md-content pre { @apply my-3 overflow-auto rounded-md bg-slate-900 p-3 text-slate-100 text-sm; }
+  .md-content code { @apply rounded bg-slate-100 px-1 py-0.5 text-[0.95em]; }
+  .md-content pre code { @apply bg-transparent p-0; }
+  .md-content hr { @apply my-6 border-slate-200; }
+  .md-content table { @apply my-4 w-full border-collapse; }
+  .md-content th, .md-content td { @apply border border-slate-200 px-3 py-2 text-left align-top; }
+}

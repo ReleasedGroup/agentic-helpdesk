@@ -1,0 +1,107 @@
+﻿@using Microsoft.AspNetCore.Components
+@inject IConfiguration Configuration
+
+<nav class="w-full">
+    <div class="w-full px-4 py-4 border-b border-slate-800 flex items-center justify-between">
+        <a class="text-lg font-semibold tracking-tight">AI Helpdesk</a>
+        <button type="button"
+                title="Toggle navigation width"
+                class="hidden md:inline-flex items-center justify-center rounded text-slate-300 hover:text-white hover:bg-slate-800 px-2 py-1"
+                @onclick="OnToggle">
+            <span class="bi bi-sidebar-toggle-nav-menu" aria-hidden="true"></span>
+            <span class="sr-only">Toggle navigation</span>
+        </button>
+    </div>
+
+    <div class="px-2 py-2">
+        <div class="space-y-1">
+            <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                     href="" Match="NavLinkMatch.All" title="Home">
+                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span>
+                <span class=@GetTextClass()>Home</span>
+            </NavLink>
+
+            <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                     href="public/ticket" title="New Ticket">
+                <span class="bi bi-plus-square-fill-nav-menu" aria-hidden="true"></span>
+                <span class=@GetTextClass()>New Ticket</span>
+            </NavLink>
+            <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                     href="public/kb" title="Knowledge Base">
+                <span class="bi bi-journal-text-nav-menu" aria-hidden="true"></span>
+                <span class=@GetTextClass()>Knowledge Base</span>
+            </NavLink>
+            <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                     href="login" title="Login">
+                <span class="bi bi-box-arrow-in-right-nav-menu" aria-hidden="true"></span>
+                <span class=@GetTextClass()>Login</span>
+            </NavLink>
+
+            <AuthorizeView>
+                <Authorized>
+                    <form method="post" action="/auth/logout" class="m-0">
+                        <button class="w-full text-left flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white" title="Logout">
+                            <span class="bi bi-box-arrow-right-nav-menu" aria-hidden="true"></span>
+                            <span class=@GetTextClass()>Logout</span>
+                        </button>
+                    </form>
+                </Authorized>
+            </AuthorizeView>
+
+            <AuthorizeView Roles="Agent,Admin">
+                <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                         href="agent/queue" title="Agent Queue">
+                    <span class="bi bi-inbox-nav-menu" aria-hidden="true"></span>
+                    <span class=@GetTextClass()>Agent Queue</span>
+                </NavLink>
+                <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                         href="agent/notifications" title="Notices">
+                    <span class="bi bi-bell-nav-menu" aria-hidden="true"></span>
+                    <span class=@GetTextClass()>Notices</span>
+                </NavLink>
+                <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                         href="agent/kb" title="Knowledge Base">
+                    <span class="bi bi-journal-text-nav-menu" aria-hidden="true"></span>
+                    <span class=@GetTextClass()>Knowledge Base</span>
+                </NavLink>
+            </AuthorizeView>
+
+            <AuthorizeView Roles="Admin">
+                <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                         href="admin/settings" title="Admin: Settings">
+                    <span class="bi bi-gear-fill-nav-menu" aria-hidden="true"></span>
+                    <span class=@GetTextClass()>Admin: Settings</span>
+                </NavLink>
+                <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                         href="admin/users" title="Admin: Users">
+                    <span class="bi bi-people-fill-nav-menu" aria-hidden="true"></span>
+                    <span class=@GetTextClass()>Admin: Users</span>
+                </NavLink>
+                @if (AiEnabled)
+                {
+                    <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                             href="admin/ai-agents" title="Admin: AI Agents">
+                        <span class="bi bi-robot-nav-menu" aria-hidden="true"></span>
+                        <span class=@GetTextClass()>Admin: AI Agents</span>
+                    </NavLink>
+                }
+                <NavLink class="flex items-center rounded px-3 py-2 text-slate-200 hover:bg-slate-800 hover:text-white"
+                         href="admin/customers" title="Admin: Customers">
+                    <span class="bi bi-building-nav-menu" aria-hidden="true"></span>
+                    <span class=@GetTextClass()>Admin: Customers</span>
+                </NavLink>
+            </AuthorizeView>
+        </div>
+    </div>
+</nav>
+
+@code {
+    [Parameter] public bool Collapsed { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+
+    private string GetTextClass() => Collapsed ? "ml-3 hidden" : "ml-3 inline";
+
+    private bool AiEnabled =>
+        (Configuration.GetValue<bool?>("AI:Enabled") ?? false)
+        || (Configuration.GetValue<bool?>("AI__Enabled") ?? false);
+}

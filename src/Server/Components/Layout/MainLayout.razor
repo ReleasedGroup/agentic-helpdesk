@@ -1,0 +1,67 @@
+﻿@inherits LayoutComponentBase
+
+<div class="min-h-screen bg-gray-50 text-gray-900 flex">
+    <aside class=@AsideClass>
+        <NavMenu Collapsed="_navCollapsed" OnToggle="ToggleNav" />
+    </aside>
+
+    <main class="flex-1 flex flex-col min-w-0">
+        <header class="sticky top-0 z-10 bg-white/80 backdrop-blur border-b border-slate-200">
+            <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <button type="button"
+                            class="md:hidden inline-flex items-center justify-center rounded px-2 py-1 text-slate-700 hover:bg-slate-200"
+                            aria-label="Open navigation"
+                            aria-expanded="@_mobileMenuOpen"
+                            aria-controls="mobile-nav"
+                            @onclick="OpenMobileNav">
+                        <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span>
+                    </button>
+                    <span class="text-sm text-slate-600 hidden sm:inline">AI Helpdesk</span>
+                </div>
+                <div class="text-sm text-slate-600">
+                    <a class="hover:underline text-sky-700" href="https://learn.microsoft.com/aspnet/core/" target="_blank" rel="noreferrer">About</a>
+                </div>
+            </div>
+        </header>
+
+        @if (_mobileMenuOpen)
+        {
+            <div class="md:hidden">
+                <div class="fixed inset-0 z-40 bg-black/40" @onclick="CloseMobileNav" aria-hidden="true"></div>
+                <div id="mobile-nav" class="fixed inset-y-0 left-0 z-50 w-72 bg-slate-900 text-slate-100 shadow-xl">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+                        <span class="text-base font-semibold">Navigation</span>
+                        <button type="button"
+                                class="inline-flex items-center justify-center rounded px-2 py-1 text-slate-300 hover:text-white hover:bg-slate-800"
+                                aria-label="Close navigation"
+                                @onclick="CloseMobileNav">
+                            <span class="bi bi-box-arrow-right-nav-menu" aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <NavMenu Collapsed="false" OnToggle="EventCallback.Empty" />
+                </div>
+            </div>
+        }
+
+        <article class="max-w-7xl mx-auto w-full px-4 py-6">
+            @Body
+        </article>
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet class="fixed inset-x-0 bottom-0 z-[1000] hidden bg-yellow-100 text-yellow-900 shadow border-t border-yellow-300 py-2 px-4">
+    An unhandled error has occurred.
+    <a href="." class="reload underline">Reload</a>
+    <span class="dismiss cursor-pointer float-right">🗙</span>
+</div>
+
+@code {
+    private bool _navCollapsed;
+    private bool _mobileMenuOpen;
+    private string AsideClass => $"hidden md:flex {( _navCollapsed ? "md:w-20" : "md:w-64 lg:w-72" )} bg-slate-900 text-slate-100 md:sticky md:top-0 md:h-screen";
+
+    private void ToggleNav() => _navCollapsed = !_navCollapsed;
+    private void OpenMobileNav() => _mobileMenuOpen = true;
+    private void CloseMobileNav() => _mobileMenuOpen = false;
+}

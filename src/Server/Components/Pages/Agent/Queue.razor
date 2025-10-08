@@ -1,0 +1,397 @@
+@page "/agent/queue"
+@using Helpdesk.Shared.Contracts
+@attribute [Authorize(Policy = AuthorizationPolicies.AgentOrAdmin)]
+@inject HttpClient Http
+@inject NavigationManager Nav
+@using Microsoft.AspNetCore.SignalR.Client
+@rendermode InteractiveServer
+
+<PageTitle>Agent Queue</PageTitle>
+
+<section class="max-w-5xl">
+    <h1 class="text-2xl font-bold text-slate-900">Agent Queue</h1>
+    <p class="mt-1 text-slate-600">Find and work tickets across customers. Use the customer search below to scope results. By default, only open tickets are shown.</p>
+
+    @if (_liveNotices.Count > 0)
+    {
+        <div class="fixed right-4 top-4 z-50 space-y-2">
+            @foreach (var note in _liveNotices)
+            {
+                <div class="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 shadow">@note</div>
+            }
+        </div>
+    }
+
+    <div class="mt-4 grid gap-3 md:grid-cols-12">
+        <div class="md:col-span-5">
+            <label class="block">
+                <span class="text-sm font-medium text-slate-700">Customer</span>
+                <input @bind="CustomerSearchText" @bind:event="oninput" @bind:after="OnCustomerSearchChangedAfter"
+                       class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                       placeholder="Search customer by name or domain" />
+            </label>
+            @if (ShowCustomerDropdown && _customerResults.Count > 0)
+            {
+                <div class="mt-1 max-h-60 w-full overflow-auto rounded-md border border-slate-200 bg-white shadow">
+                    @foreach (var c in _customerResults)
+                    {
+                        <button type="button" class="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-slate-50"
+                                @onclick="() => SelectCustomer(c)">
+                            <span class="text-sm text-slate-800">@c.Name</span>
+                            <span class="text-xs text-slate-500">@c.Id</span>
+                        </button>
+                    }
+                </div>
+            }
+            @if (SelectedCustomerId is Guid sc)
+            {
+                <div class="mt-2 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-sm text-slate-700">
+                    <span class="font-medium">@SelectedCustomerName</span>
+                    <button class="text-slate-500 hover:text-slate-700" @onclick="ClearSelectedCustomer" title="Clear">✕</button>
+                </div>
+            }
+        </div>
+        <div class="md:col-span-3">
+            <label class="block">
+                <span class="text-sm font-medium text-slate-700">Queue</span>
+                <select @bind="QueueView" @bind:after="OnFiltersChanged" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                    <option>All</option>
+                    <option>Unassigned</option>
+                    <option>Mine</option>
+                </select>
+            </label>
+        </div>
+        <div class="md:col-span-3">
+            <label class="block">
+                <span class="text-sm font-medium text-slate-700">User (for "Mine")</span>
+                <input @bind="UserSearchText" @bind:event="oninput" @bind:after="OnUserSearchChangedAfter"
+                       class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                       placeholder="Search user by email or name" />
+            </label>
+            @if (ShowUserDropdown && _userResults.Count > 0)
+            {
+                <div class="mt-1 max-h-60 w-full overflow-auto rounded-md border border-slate-200 bg-white shadow">
+                    @foreach (var u in _userResults)
+                    {
+                        <button type="button" class="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-slate-50"
+                                @onclick="() => SelectUser(u)">
+                            <span class="text-sm text-slate-800">@(u.Email ?? u.UserName ?? u.Id.ToString())</span>
+                            <span class="text-xs text-slate-500">@u.Id</span>
+                        </button>
+                    }
+                </div>
+            }
+            @if (SelectedUserId is Guid su)
+            {
+                <div class="mt-2 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-sm text-slate-700">
+                    <span class="font-medium">@SelectedUserDisplay</span>
+                    <button class="text-slate-500 hover:text-slate-700" @onclick="ClearSelectedUser" title="Clear">✕</button>
+                </div>
+            }
+        </div>
+        <div class="md:col-span-1 flex items-end">
+            <button class="w-full rounded-md bg-indigo-600 px-4 py-2 text-white shadow hover:bg-indigo-500" type="button" @onclick="Load">Load</button>
+        </div>
+        <div class="md:col-span-3">
+            <label class="block">
+                <span class="text-sm font-medium text-slate-700">Status</span>
+                <select @bind="Status" @bind:after="OnFiltersChanged" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                    <option value="">All</option>
+                    <option>New</option>
+                    <option>Open</option>
+                    <option>Pending</option>
+                    <option>Resolved</option>
+                    <option>Closed</option>
+                </select>
+            </label>
+        </div>
+        <div class="md:col-span-3">
+            <label class="block">
+                <span class="text-sm font-medium text-slate-700">Priority</span>
+                <select @bind="Priority" @bind:after="OnFiltersChanged" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                    <option value="">All</option>
+                    <option>Low</option>
+                    <option>Medium</option>
+                    <option>High</option>
+                    <option>Urgent</option>
+                </select>
+            </label>
+        </div>
+        <div class="md:col-span-4">
+            <label class="block">
+                <span class="text-sm font-medium text-slate-700">Search</span>
+                <input @bind="Search" @onkeydown="OnSearchKeyDown" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="Search title/description" />
+            </label>
+        </div>
+        <div class="md:col-span-2 flex items-end">
+            <label class="inline-flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" @bind="OpenOnly" @bind:after="OnFiltersChanged" />
+                Open only
+            </label>
+        </div>
+        <div class="md:col-span-2 flex items-end justify-end gap-2">
+            <button class="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50" @onclick="PrevPage" disabled="@(_page<=1)">Prev</button>
+            <button class="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50" @onclick="NextPage" disabled="@(_tickets is not null && _tickets.Count < _pageSize)">Next</button>
+        </div>
+    </div>
+
+    @if (_loading)
+    {
+        <p class="mt-4 text-slate-600">Loading…</p>
+    }
+    else if (_tickets is null)
+    {
+        <p class="mt-4 text-slate-500">Search and select a customer to load tickets.</p>
+    }
+    else if (_tickets.Count == 0)
+    {
+        <p class="mt-4 text-slate-700">No tickets found.</p>
+    }
+    else
+    {
+        <div class="mt-4 overflow-hidden rounded-md border border-slate-200">
+            <table class="min-w-full divide-y divide-slate-200">
+                <thead class="bg-slate-50">
+                    <tr>
+                        <th class="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">#</th>
+                        <th class="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">Title</th>
+                        <th class="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">Status</th>
+                        <th class="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">Priority</th>
+                        <th class="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">Updated</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 bg-white">
+                @foreach (var t in _tickets)
+                {
+                    <tr class="hover:bg-slate-50">
+                        <td class="px-3 py-2 text-sm text-slate-700">@t.Number</td>
+                        <td class="px-3 py-2 text-sm text-indigo-700">
+                            <a href="@($"/agent/tickets/{t.Id}?customerAccountId={t.CustomerAccountId}")" class="hover:underline">@t.Title</a>
+                        </td>
+                        <td class="px-3 py-2 text-sm text-slate-700">@t.Status</td>
+                        <td class="px-3 py-2 text-sm text-slate-700">@t.Priority</td>
+                        <td class="px-3 py-2 text-sm text-slate-700">@t.UpdatedAt.ToLocalTime()</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery] public Guid? CustomerAccountId { get; set; }
+
+    private List<TicketListItem>? _tickets;
+    private bool _loading;
+    public string? CustomerAccountIdText { get; set; }
+    public string QueueView { get; set; } = "All";
+    public string? UserIdText { get; set; }
+    public string? Status { get; set; }
+    public string? Priority { get; set; }
+    public string? Search { get; set; }
+    public bool OpenOnly { get; set; } = true;
+
+    private string? CustomerSearchText { get; set; }
+    private List<CustomerSummary> _customerResults = new();
+    private bool ShowCustomerDropdown { get; set; }
+    private Guid? SelectedCustomerId { get; set; }
+    private string? SelectedCustomerName { get; set; }
+
+    private string? UserSearchText { get; set; }
+    private List<UserSummary> _userResults = new();
+    private bool ShowUserDropdown { get; set; }
+    private Guid? SelectedUserId { get; set; }
+    private string? SelectedUserDisplay { get; set; }
+    private List<UserSummary>? _allUsers;
+
+    private int _page = 1;
+    private int _pageSize = 10;
+    private HubConnection? _conn;
+    private List<string> _liveNotices = new();
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (CustomerAccountId is Guid id)
+        {
+            CustomerAccountIdText = id.ToString();
+            SelectedCustomerId = id;
+            _ = Load();
+        }
+        return Task.CompletedTask;
+    }
+
+    private Task OnCustomerSearchChangedAfter()
+    {
+        ShowCustomerDropdown = false;
+        _customerResults.Clear();
+        var term = CustomerSearchText?.Trim();
+        if (string.IsNullOrWhiteSpace(term) || term.Length < 2) { StateHasChanged(); return Task.CompletedTask; }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var list = await Http.GetFromJsonAsync<List<CustomerSummary>>($"/api/customers?q={Uri.EscapeDataString(term)}");
+                if (list is not null)
+                {
+                    _customerResults = list;
+                    ShowCustomerDropdown = true;
+                }
+            }
+            catch { /* ignore */ }
+            await InvokeAsync(StateHasChanged);
+        });
+        return Task.CompletedTask;
+    }
+
+    private async Task SelectCustomer(CustomerSummary c)
+    {
+        SelectedCustomerId = c.Id;
+        SelectedCustomerName = c.Name;
+        CustomerAccountIdText = c.Id.ToString();
+        ShowCustomerDropdown = false;
+        _page = 1;
+        await Load();
+    }
+
+    private Task ClearSelectedCustomer()
+    {
+        SelectedCustomerId = null;
+        SelectedCustomerName = null;
+        CustomerAccountIdText = null;
+        _tickets = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task Load()
+    {
+        _loading = true;
+        _tickets = null;
+        try
+        {
+            if (!Guid.TryParse(CustomerAccountIdText, out var accountId))
+            {
+                _tickets = new();
+                return;
+            }
+            var url = $"/api/tickets?customerAccountId={accountId}&page={_page}&pageSize={_pageSize}";
+            if (OpenOnly) url += "&openOnly=true";
+            if (!string.IsNullOrWhiteSpace(Status)) url += $"&status={Status}";
+            if (!string.IsNullOrWhiteSpace(Priority)) url += $"&priority={Priority}";
+            if (!string.IsNullOrWhiteSpace(Search)) url += $"&q={Uri.EscapeDataString(Search)}";
+            if (QueueView == "Unassigned") url += "&unassigned=true";
+            else if (QueueView == "Mine" && Guid.TryParse(UserIdText, out var userId)) url += $"&assignee={userId}";
+            _tickets = await Http.GetFromJsonAsync<List<TicketListItem>>(url);
+
+            // Establish SignalR connection (register to groups) after successful load
+            if (_conn is null)
+            {
+                var hubUrl = $"{Http.BaseAddress}hubs/notifications";
+                _conn = new HubConnectionBuilder().WithUrl(hubUrl).WithAutomaticReconnect().Build();
+                _conn.On<string, string>("Notify", (kind, message) =>
+                {
+                    _liveNotices.Add(message);
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(5000);
+                        _liveNotices.Remove(message);
+                        await InvokeAsync(StateHasChanged);
+                    });
+                    InvokeAsync(StateHasChanged);
+                });
+                await _conn.StartAsync();
+            }
+            if (_conn.State == HubConnectionState.Connected && Guid.TryParse(CustomerAccountIdText, out var accId))
+            {
+                var userId = Guid.TryParse(UserIdText, out var u) ? u : Guid.Empty;
+                await _conn.InvokeAsync("Register", userId, accId);
+            }
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private Task OnUserSearchChangedAfter()
+    {
+        ShowUserDropdown = false;
+        _userResults.Clear();
+        var term = UserSearchText?.Trim();
+        if (string.IsNullOrWhiteSpace(term) || term.Length < 2) { StateHasChanged(); return Task.CompletedTask; }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (_allUsers is null)
+                {
+                    _allUsers = await Http.GetFromJsonAsync<List<UserSummary>>("/api/users");
+                }
+                var like = term.ToLowerInvariant();
+                _userResults = (_allUsers ?? new())
+                    .Where(u =>
+                        (u.Email != null && u.Email.ToLowerInvariant().Contains(like)) ||
+                        (u.UserName != null && u.UserName.ToLowerInvariant().Contains(like)) ||
+                        u.Id.ToString().Contains(term, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(u => u.Email ?? u.UserName)
+                    .Take(20)
+                    .ToList();
+                ShowUserDropdown = _userResults.Count > 0;
+            }
+            catch { /* ignore */ }
+            await InvokeAsync(StateHasChanged);
+        });
+        return Task.CompletedTask;
+    }
+
+    private async Task SelectUser(UserSummary u)
+    {
+        SelectedUserId = u.Id;
+        SelectedUserDisplay = u.Email ?? u.UserName ?? u.Id.ToString();
+        UserIdText = u.Id.ToString();
+        ShowUserDropdown = false;
+        _page = 1;
+        await Load();
+    }
+
+    private Task ClearSelectedUser()
+    {
+        SelectedUserId = null;
+        SelectedUserDisplay = null;
+        UserIdText = null;
+        return Task.CompletedTask;
+    }
+
+    private Task PrevPage()
+    {
+        if (_page > 1) { _page--; return Load(); }
+        return Task.CompletedTask;
+    }
+
+    private Task NextPage()
+    {
+        // Optimistic: if we received a full page, allow next
+        if (_tickets is { Count: var c } && c >= _pageSize)
+        {
+            _page++;
+            return Load();
+        }
+        return Task.CompletedTask;
+    }
+
+    private Task OnFiltersChanged()
+    {
+        _page = 1;
+        return Load();
+    }
+
+    private Task OnSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            _page = 1;
+            return Load();
+        }
+        return Task.CompletedTask;
+    }
+}

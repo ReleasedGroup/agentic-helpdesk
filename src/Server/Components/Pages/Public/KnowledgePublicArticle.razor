@@ -1,0 +1,129 @@
+@page "/public/kb/{Id:guid}"
+@using Helpdesk.Shared.Contracts
+@using Markdig
+@using Microsoft.EntityFrameworkCore
+@inject Helpdesk.Server.Data.ApplicationDbContext Db
+@inject NavigationManager Nav
+
+<PageTitle>KB Article</PageTitle>
+
+<section class="max-w-3xl">
+    <nav class="mb-2 text-sm text-slate-600" aria-label="Breadcrumb">
+        <ol class="flex flex-wrap items-center gap-2">
+            <li>
+                <a class="text-indigo-600 hover:underline" href="@ListHref()">Knowledge Base</a>
+            </li>
+            @if (!string.IsNullOrWhiteSpace(_article?.Category))
+            {
+                <li aria-hidden="true" class="text-slate-400">›</li>
+                <li>
+                    <a class="text-indigo-600 hover:underline" href="@CategoryHref(_article!.Category!)">@_article!.Category</a>
+                </li>
+            }
+            <li aria-hidden="true" class="text-slate-400">›</li>
+            <li class="text-slate-500 truncate max-w-full">@(_article?.Title ?? "Article")</li>
+        </ol>
+    </nav>
+    <div class="mb-4">
+        <a class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" href="@ListHref()">← Back to list</a>
+    </div>
+    @if (_error is not null)
+    {
+        <div class="mt-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">@_error</div>
+    }
+    else if (_article is null)
+    {
+        <p class="text-sm text-slate-500">Loading…</p>
+    }
+    else
+    {
+        <header class="mb-6">
+            <h1 class="text-3xl font-bold text-slate-900">@_article.Title</h1>
+            <div class="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-600">
+                @if (!string.IsNullOrWhiteSpace(_article.Category))
+                {
+                    <span class="rounded-full bg-slate-100 px-2 py-0.5 text-slate-700">@_article.Category</span>
+                }
+                @if (!string.IsNullOrWhiteSpace(_article.Tags))
+                {
+                    <span class="text-indigo-700">@_article.Tags</span>
+                }
+                <span>Updated @_article.UpdatedAt.ToLocalTime()</span>
+            </div>
+        </header>
+
+        <article class="md-content max-w-none">
+            @if (!string.IsNullOrWhiteSpace(_html))
+            {
+                @((MarkupString)_html)
+            }
+            else
+            {
+                <p class="text-slate-500">No content.</p>
+            }
+        </article>
+    }
+</section>
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    [SupplyParameterFromQuery] public Guid? CustomerAccountId { get; set; }
+
+    private KnowledgeArticleDto? _article;
+    private string? _html;
+    private string? _error;
+
+    private static readonly MarkdownPipeline Pipeline =
+        new MarkdownPipelineBuilder()
+            .UseAdvancedExtensions()
+            .DisableHtml() // prevent raw HTML injection
+            .Build();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _error = null;
+        try
+        {
+            var entity = await Db.KnowledgeArticles.AsNoTracking().FirstOrDefaultAsync(x => x.Id == Id);
+            if (entity is null)
+            {
+                _error = "Article not found.";
+                return;
+            }
+
+            if (!entity.Published)
+            {
+                _error = "This article is not published.";
+                return;
+            }
+
+            if (entity.CustomerAccountId is Guid acc && CustomerAccountId != acc)
+            {
+                _error = "This article is scoped to a specific customer account.";
+                return;
+            }
+
+            _article = new KnowledgeArticleDto(entity.Id, entity.CustomerAccountId, entity.Title, entity.Content, entity.Category, entity.Tags, entity.Published, entity.CreatedAt, entity.UpdatedAt);
+            _html = string.IsNullOrWhiteSpace(_article.Content)
+                ? null
+                : Markdown.ToHtml(_article.Content!, Pipeline);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private string ListHref()
+        => CustomerAccountId is Guid acc
+            ? $"/public/kb?customerAccountId={acc}"
+            : "/public/kb";
+
+    private string CategoryHref(string category)
+    {
+        var cat = Uri.EscapeDataString(category);
+        return CustomerAccountId is Guid acc
+            ? $"/public/kb?category={cat}&customerAccountId={acc}"
+            : $"/public/kb?category={cat}";
+    }
+}

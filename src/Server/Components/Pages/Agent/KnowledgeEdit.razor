@@ -1,0 +1,204 @@
+@page "/agent/kb/new"
+@page "/agent/kb/edit/{Id:guid}"
+@rendermode InteractiveServer
+@using Helpdesk.Shared.Contracts
+@attribute [Authorize(Policy = AuthorizationPolicies.AgentOrAdmin)]
+@inject HttpClient Http
+@using Microsoft.AspNetCore.Mvc
+
+<PageTitle>Knowledge Article</PageTitle>
+
+<section class="max-w-3xl space-y-8">
+    <nav class="mb-2 text-sm text-slate-600" aria-label="Breadcrumb">
+        <ol class="flex flex-wrap items-center gap-2">
+            <li>
+                <a class="text-indigo-600 hover:underline" href="@ListHref()">Knowledge Base</a>
+            </li>
+            @if (!string.IsNullOrWhiteSpace(Category))
+            {
+                <li aria-hidden="true" class="text-slate-400">›</li>
+                <li>
+                    <a class="text-indigo-600 hover:underline" href="@CategoryHref(Category!)">@Category</a>
+                </li>
+            }
+            <li aria-hidden="true" class="text-slate-400">›</li>
+            <li class="text-slate-500 truncate max-w-full">@(IsEdit ? (Title ?? "Edit Article") : "New Article")</li>
+        </ol>
+    </nav>
+    <header class="flex flex-col gap-2">
+        <h1 class="text-3xl font-bold text-slate-900">@(IsEdit ? "Edit Article" : "New Article")</h1>
+        <p class="text-sm text-slate-600">Maintain rich knowledge content to assist agents and customers.</p>
+    </header>
+
+    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="px-6 py-6 space-y-4">
+            @if (!string.IsNullOrWhiteSpace(_error))
+            {
+                <div class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">@_error</div>
+            }
+
+            <div>
+                <label class="text-sm font-medium text-slate-700" for="kb-title">Title</label>
+                <input id="kb-title" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="Title" required maxlength="200" />
+            </div>
+            <div>
+                <label class="text-sm font-medium text-slate-700" for="kb-content">Content</label>
+                <textarea id="kb-content" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" style="min-height: 220px" @bind="Content" required></textarea>
+            </div>
+            <div class="grid gap-4 md:grid-cols-12">
+                <label class="md:col-span-4 text-sm font-medium text-slate-700" for="kb-category">
+                    Category (optional)
+                    <input id="kb-category" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="Category" maxlength="100" placeholder="e.g., Networking" />
+                </label>
+                <label class="md:col-span-4 text-sm font-medium text-slate-700" for="kb-tags">
+                    Tags (comma separated)
+                    <input id="kb-tags" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="Tags" maxlength="400" />
+                </label>
+                <label class="md:col-span-4 text-sm font-medium text-slate-700">
+                    Customer Account Id (optional)
+                    <input class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" @bind="CustomerAccountIdText" placeholder="Guid or empty for global" />
+                </label>
+                <label class="md:col-span-3 flex items-end gap-2 text-sm text-slate-700">
+                    <input id="pub" type="checkbox" class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" @bind="Published" />
+                    Published
+                </label>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <button class="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-indigo-500 disabled:opacity-50" type="button" disabled="@_saving" @onclick="SaveAsync">@(_saving ? "Saving…" : "Save")</button>
+                <a class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50" href="/agent/kb">Cancel</a>
+            </div>
+        </div>
+    </div>
+</section>
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+    [SupplyParameterFromQuery] public Guid? CustomerAccountId { get; set; }
+
+    public bool IsEdit => Id is Guid;
+
+    public string? Title { get; set; }
+    public string? Content { get; set; }
+    public string? Category { get; set; }
+    public string? Tags { get; set; }
+    public bool Published { get; set; }
+    public string? CustomerAccountIdText { get; set; }
+
+    private bool _saving;
+    private string? _error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!IsEdit)
+        {
+            if (CustomerAccountId is Guid acc)
+                CustomerAccountIdText = acc.ToString();
+            return;
+        }
+
+        var url = $"/api/kb/articles/{Id}";
+        if (CustomerAccountId is Guid accId)
+            url += $"?customerAccountId={accId}";
+        var existing = await Http.GetFromJsonAsync<KnowledgeArticleDto>(url);
+        if (existing is not null)
+        {
+            Title = existing.Title;
+            Content = existing.Content;
+            Category = existing.Category;
+            Tags = existing.Tags;
+            Published = existing.Published;
+            CustomerAccountIdText = existing.CustomerAccountId?.ToString();
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _error = null;
+        try
+        {
+            Guid? acc = null;
+            if (Guid.TryParse(CustomerAccountIdText, out var parsed)) acc = parsed;
+
+            if (string.IsNullOrWhiteSpace(Title) || string.IsNullOrWhiteSpace(Content))
+            {
+                _error = "Title and Content are required.";
+                return;
+            }
+
+            if (!IsEdit)
+            {
+                var req = new KnowledgeArticleCreateRequest(
+                    Title ?? string.Empty,
+                    Content ?? string.Empty,
+                    Category,
+                    Tags,
+                    Published,
+                    acc);
+                var resp = await Http.PostAsJsonAsync("/api/kb/articles", req);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    _error = await TryReadProblemAsync(resp) ?? $"Save failed ({(int)resp.StatusCode}).";
+                    return;
+                }
+            }
+            else
+            {
+                var req = new KnowledgeArticleUpdateRequest(
+                    Title: Title,
+                    Content: Content,
+                    Category: Category,
+                    Tags: Tags,
+                    Published: Published,
+                    CustomerAccountId: acc);
+                var resp = await Http.PutAsJsonAsync($"/api/kb/articles/{Id}", req);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    _error = await TryReadProblemAsync(resp) ?? $"Update failed ({(int)resp.StatusCode}).";
+                    return;
+                }
+            }
+
+            NavToList();
+        }
+        finally { _saving = false; }
+    }
+
+    [Inject] private NavigationManager Nav { get; set; } = default!;
+    private void NavToList()
+    {
+        Nav.NavigateTo(ListHref());
+    }
+
+    private string ListHref()
+    {
+        var href = "/agent/kb";
+        if (Guid.TryParse(CustomerAccountIdText, out var acc))
+            href += $"?customerAccountId={acc}";
+        return href;
+    }
+
+    private string CategoryHref(string category)
+    {
+        var cat = Uri.EscapeDataString(category);
+        var href = $"/agent/kb?category={cat}";
+        if (Guid.TryParse(CustomerAccountIdText, out var acc))
+            href += $"&customerAccountId={acc}";
+        return href;
+    }
+
+    private static async Task<string?> TryReadProblemAsync(HttpResponseMessage resp)
+    {
+        try
+        {
+            var problem = await resp.Content.ReadFromJsonAsync<ProblemDetails>();
+            if (problem is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(problem.Detail)) return problem.Detail;
+                if (!string.IsNullOrWhiteSpace(problem.Title)) return problem.Title;
+            }
+        }
+        catch { /* ignore */ }
+        return null;
+    }
+}

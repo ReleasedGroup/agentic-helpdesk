@@ -1,0 +1,135 @@
+@page "/admin/settings"
+@using Helpdesk.Shared.Contracts
+@rendermode InteractiveServer
+@using Helpdesk.Shared.Auth
+@attribute [Authorize(Roles = AppRoles.Admin)]
+@inject HttpClient Http
+@inject NavigationManager Nav
+
+<PageTitle>Settings</PageTitle>
+
+<section class="max-w-5xl space-y-8">
+    <header class="flex flex-col gap-2">
+        <h1 class="text-3xl font-bold text-slate-900">Settings</h1>
+        <p class="text-sm text-slate-600">Manage encrypted application configuration values for this tenant.</p>
+    </header>
+
+    <div class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="flex flex-col gap-2 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+                <h2 class="text-lg font-semibold text-slate-900">Add setting</h2>
+                <p class="text-sm text-slate-600">
+                    Keys use colon notation (for example <code class="rounded bg-slate-100 px-1 py-0.5 text-xs font-mono text-slate-700">OpenAI:ApiKey</code>).
+                </p>
+            </div>
+            <button type="button" class="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50" @onclick="Load" disabled="@_loading">
+                Refresh
+            </button>
+        </div>
+
+        <EditForm Model="this" OnValidSubmit="Save" class="px-6 py-6">
+            <div class="grid gap-4 md:grid-cols-12">
+                <div class="md:col-span-4">
+                    <label class="text-sm font-medium text-slate-700" for="setting-key">Key</label>
+                    <input id="setting-key" @bind="Key" @bind:event="oninput" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="e.g. OpenAI:ApiKey" />
+                </div>
+                <div class="md:col-span-6">
+                    <label class="text-sm font-medium text-slate-700" for="setting-value">Value</label>
+                    <input id="setting-value" @bind="Value" @bind:event="oninput" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400" placeholder="secret value" />
+                </div>
+                <div class="md:col-span-2 flex items-end">
+                    <button type="submit" class="inline-flex w-full items-center justify-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-emerald-500 disabled:opacity-50" disabled="@_saving">
+                        Save
+                    </button>
+                </div>
+            </div>
+            <p class="mt-4 text-xs text-slate-500">Values are encrypted at rest; plaintext is never shown.</p>
+            <ValidationSummary />
+        </EditForm>
+    </div>
+
+    @if (_loading)
+    {
+        <p class="text-sm text-slate-500">Loading…</p>
+    }
+    else if (_items is null || _items.Count == 0)
+    {
+        <div class="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center text-sm text-slate-600">
+            No settings yet. Add one above or refresh to fetch existing keys.
+        </div>
+    }
+    else
+    {
+        <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table class="min-w-full divide-y divide-slate-200 text-sm">
+                <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    <tr>
+                        <th class="px-4 py-3">Key</th>
+                        <th class="px-4 py-3">Created</th>
+                        <th class="px-4 py-3">Updated</th>
+                        <th class="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 bg-white">
+                @foreach (var s in _items)
+                {
+                    <tr class="hover:bg-slate-50">
+                        <td class="px-4 py-3 font-mono text-sm text-slate-800">@s.Key</td>
+                        <td class="px-4 py-3 text-slate-600">@s.CreatedAt.ToLocalTime()</td>
+                        <td class="px-4 py-3 text-slate-600">@s.UpdatedAt.ToLocalTime()</td>
+                        <td class="px-4 py-3 text-right">
+                            <button class="inline-flex items-center rounded-md border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50" @onclick="() => Delete(s.Key)">
+                                Delete
+                            </button>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private List<SettingSummary>? _items;
+    private bool _loading;
+    private bool _saving;
+    private string? Key { get; set; }
+    private string? Value { get; set; }
+
+    // Defer initial load to user action to avoid SSR self-HTTP calls
+
+    private async Task Load()
+    {
+        _loading = true;
+        try
+        {
+            _items = await Http.GetFromJsonAsync<List<SettingSummary>>("/api/settings");
+        }
+        finally { _loading = false; }
+    }
+
+    private async Task Save()
+    {
+        if (string.IsNullOrWhiteSpace(Key) || string.IsNullOrEmpty(Value)) return;
+        _saving = true;
+        try
+        {
+            var req = new SettingSetRequest(Key!, Value!);
+            var resp = await Http.PostAsJsonAsync("/api/settings", req);
+            resp.EnsureSuccessStatusCode();
+            Key = Value = null;
+            await Load();
+        }
+        finally { _saving = false; }
+    }
+
+    private async Task Delete(string key)
+    {
+        var resp = await Http.DeleteAsync($"/api/settings/{Uri.EscapeDataString(key)}");
+        if (resp.IsSuccessStatusCode)
+        {
+            await Load();
+        }
+    }
+}
